@@ -13,7 +13,8 @@ const safeErrors = new Set(['missing-smoke-key', 'image-unavailable', 'container
   'container-start-failed', 'container-command-aborted', 'container-cleanup-failed', 'check-failed',
   'verification-input-mismatch', 'verification-mutated-candidate', 'provider-failed', 'model-wall-timeout',
   'model-call-limit', 'tool-call-limit', 'tool-failed', 'known-credential-present', 'path-not-allowed',
-  'empty-or-oversized-change', 'smoke-environment-leak', 'smoke-file-leak', 'unexpected-smoke-change']);
+  'empty-or-oversized-change', 'smoke-environment-leak', 'smoke-file-leak', 'unexpected-smoke-change',
+  'provider-byte-limit', 'unsafe-sdk-tool-set', 'no-model-call', 'unsupported-workspace-file']);
 let root, box;
 try {
   need(typeof key === 'string' && key.length > 0, 'missing-smoke-key');
@@ -66,7 +67,8 @@ try {
   }
   console.log(JSON.stringify(result));
 } catch (error) {
-  const reason = safeErrors.has(error?.message) && error.message !== key ? error.message : 'blocked';
+  const ownedCompletion = /^provider-incomplete-(?:stop|toolUse|length|error|aborted|unknown)-http-(?:0|[1-5][0-9]{2})$/.test(error?.message || '');
+  const reason = (safeErrors.has(error?.message) || ownedCompletion) && error.message !== key ? error.message : 'blocked';
   console.error(`Coding-stage smoke failed (${reason}); no real issue or PR was touched.`);
   process.exitCode = 1;
 } finally {
