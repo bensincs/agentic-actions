@@ -1,0 +1,39 @@
+name: Test issue coding sandbox
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue-coding-sandbox-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'bensincs/agentic-actions' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.actor == github.triggering_actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      - name: Install locked trusted SDK dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix actions/issue-implementer
+      - name: Test real Core42 coding in a credential-free synthetic container
+        env:
+          ISSUE_SMOKE_API_KEY: ${{ secrets.CORE42_API_KEY }}
+          ISSUE_SMOKE_RESULT_DIR: ${{ runner.temp }}/issue-smoke-result
+        run: node examples/issue-implementer/live-sandbox-smoke.mjs
+      - name: Upload inert synthetic result only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: issue-coding-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-smoke-result/result.json
+          if-no-files-found: error
+          retention-days: 7

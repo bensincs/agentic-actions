@@ -1,9 +1,12 @@
 # agentic-actions
 
-A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. Two actions are available: a report-only PR reviewer and a daily, PR-only README maintainer.
+A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. Three actions are available: a labelled-issue implementer, a report-only PR reviewer, and a daily PR-only README maintainer.
 
 ```text
 actions/
+  issue-implementer/
+    action.yml
+    README.md
   pr-review/
     action.yml
     scripts/review.py
@@ -11,6 +14,8 @@ actions/
     action.yml
     scripts/maintain.py
 .github/workflows/
+  implement-issue.yml       # Reusable cross-repository issue workflow
+  issue-sandbox-smoke.yml  # Manual public-fixture coding-stage test
   maintain-readme.yml       # Reusable README workflow
   maintain-this-readme.yml  # Daily caller for this repository
   review.yml       # Reusable PR-review workflow
@@ -19,6 +24,24 @@ actions/
 ```
 
 Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. The reviewer and maintainer have separate prompts and permissions.
+
+## Labelled-issue implementer
+
+A maintainer adds an approved target label, such as `target:service`, and then `pi:implement` to an issue. A reviewed routing file on the source repository's default branch selects the target repository, branch, sandbox image, allowed paths and checks. Issue text cannot grant access or choose an arbitrary target.
+
+The reusable `.github/workflows/implement-issue.yml` checks the human's write access in both repositories, prepares an immutable snapshot, lets Pi edit inside a credential-free Docker container, and checks the exact candidate again in a fresh container. A separate publisher opens a draft PR using a single-target GitHub App token. It never writes the default branch, approves, merges, or closes an issue directly. GitHub may close the linked issue after a human merges its PR. Cross-user reruns are refused: another maintainer must apply the label as a new authorization.
+
+**No real issue handler is enabled in this library.** To opt in:
+
+1. Choose an issue-source repository and approved targets. A private planning repository can act as a hub for several targets. Issues shown in GitHub Projects work; Project-only draft items must first become issues.
+2. Install a dedicated GitHub App on selected targets only, with Contents and Pull requests read/write. Put its private key **only in a protected source Environment**, restricted to the protected default branch. The caller and callee use the same physical secret name, `ISSUE_APP_PRIVATE_KEY`; the public client ID comes from `vars.ISSUE_APP_CLIENT_ID`. Do not keep repository/organization fallback copies of that private key.
+3. Review `.github/issue-implementer.json`, including numeric repository IDs, image digest, path limits, verification commands and privacy settings. Add the small source caller from the [setup guide](actions/issue-implementer/README.md), pinned to an audited wrapper commit. Supply a separate OpenAI-compatible or Copilot model credential. Core42 uses `gpt-6-sol` at `https://api.core42.ai/v1`.
+
+Read the setup guide before activation. Source workflow artifacts contain target code, so a public source cannot process a private target. Other nonpublic cross-repository routes require explicit approval of the source artifact audience. App-created draft PRs can run the target's own CI before review: draft status is not a security gate. Review target workflow secret/deployment permissions first. Optional setup networking is unrestricted outbound traffic and can expose workspace data through candidate-controlled dependency metadata; use offline/prebuilt dependencies for confidential work unless that risk is explicitly accepted.
+
+This is a bounded MVP, not unrestricted access to every repository or runtime. Existing matching PRs and branches block rather than being overwritten or updated. Owner App/Environment/route setup and a real installation test are still required; local API mocks are not live cross-repository publication evidence.
+
+The manual **Test issue coding sandbox** workflow uses Core42 on a tiny public synthetic fixture. It tests only code editing and fresh checks, with no App credentials, real issue or PR publication. It is not a substitute for testing an approved route.
 
 ## PR reviewer
 

@@ -93,6 +93,24 @@ class IssueWorkflowTests(unittest.TestCase):
                         'pull_request_target', 'human approval boundary']:
             self.assertIn(warning, doc)
 
+    def test_manual_live_smoke_is_synthetic_default_branch_only_and_not_publisher(self):
+        workflow = (ROOT / '.github/workflows/issue-sandbox-smoke.yml').read_text()
+        helper = (ROOT / 'examples/issue-implementer/live-sandbox-smoke.mjs').read_text()
+        self.assertIn('  workflow_dispatch:', workflow)
+        self.assertNotIn('\n  issues:', workflow)
+        self.assertIn('github.event.repository.default_branch', workflow)
+        self.assertIn('github.actor == github.triggering_actor', workflow)
+        self.assertIn('persist-credentials: false', workflow)
+        self.assertIn('ISSUE_SMOKE_API_KEY: ${{ secrets.CORE42_API_KEY }}', workflow)
+        self.assertNotIn(': write', workflow)
+        for forbidden in ('ISSUE_APP_PRIVATE_KEY', 'create-github-app-token', 'target-token'):
+            self.assertNotIn(forbidden, workflow)
+        for forbidden in ('publish.mjs', 'github.mjs', 'SOURCE_TOKEN', 'ISSUE_APP_PRIVATE_KEY'):
+            self.assertNotIn(forbidden, helper)
+        self.assertIn("allow: ['app.mjs']", helper)
+        self.assertIn('await verify(root, baseline, candidate, route)', helper)
+        self.assertIn('realGithubIssueOrAppOrPublicationUsed: false', helper)
+
     def test_required_docker_evidence_and_no_lifecycle_hooks(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertIn("REQUIRE_DOCKER: '1'", ci)
