@@ -17,6 +17,7 @@ async function server(kind, command, fail = false) {
     let raw=''; for await(const b of req) raw+=b;
     const body=JSON.parse(raw); body.receivedHeaders=req.headers; requests.push(body);
     if(fail === 'hang') return;
+    if(fail && typeof fail === 'object'){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:fail}));return;}
     if(fail===true){res.writeHead(401);res.end('{"error":{"message":"synthetic credential failure"}}');return;}
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     const send=(event,data)=>res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
@@ -75,6 +76,17 @@ test('provider failure is blocked, no automatic retry, container cleanup',async(
   const fake=await server('openai-compatible','false',true);let stopped=0;
   try{await assert.rejects(code({stop:async()=>{stopped++;}}, {},fake.provider,'dummy-key',policy));assert.equal(fake.requests.length,1);assert.equal(stopped,1);}
   finally{await fake.close();}
+});
+test('provider failures expose only owned API code and parameter enums',async()=>{
+  for(const payload of [{code:'unsupported_parameter',param:'max_tokens',message:'private dummy-key do-not-log'}, {code:'dummy-key',param:'private-parameter',message:'private dummy-key do-not-log'}]){
+    const fake=await server('openai-compatible','false',payload);
+    try{await assert.rejects(code({stop:async()=>{}},{},fake.provider,'dummy-key',policy),error=>{
+      assert.ok(error.message.includes('provider-incomplete-error-http-400'));
+      assert.ok(!error.message.includes('dummy-key')&&!error.message.includes('do-not-log')&&!error.message.includes('private-parameter'));
+      assert.ok(error.message.includes(payload.code==='unsupported_parameter'?'api-unsupported_parameter-param-max_tokens':'api-unknown-param-unknown'));
+      return true;
+    });assert.equal(fake.requests.length,1);}finally{await fake.close();}
+  }
 });
 test('actual SDK total wall abort and cleanup', {timeout:10000}, async()=>{
   const fake=await server('openai-compatible','false','hang');let stopped=0;

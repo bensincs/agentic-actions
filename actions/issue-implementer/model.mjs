@@ -16,22 +16,34 @@ export const emptyResources = {
 };
 // SDK ProviderRequestOptions.fetch reaches OpenAI's client (including recovery requests).
 // Count received bytes before handing each chunk to the SDK, including error bodies.
-export function boundedTransport({ maxResponseBytes = 1_000_000, maxTotalBytes = 4_000_000, onFailure = () => {} } = {}) {
+const API_CODES = new Set(['unsupported_parameter', 'unsupported_value', 'invalid_parameter', 'invalid_request_error', 'invalid_function_parameters', 'model_not_found', 'invalid_api_key', 'insufficient_quota', 'rate_limit_exceeded', 'context_length_exceeded']);
+const API_PARAMS = new Set(['temperature', 'max_tokens', 'max_completion_tokens', 'parallel_tool_calls', 'tool_choice', 'tools', 'reasoning_effort', 'stream', 'stream_options', 'messages', 'model', 'top_p', 'store', 'response_format']);
+export function boundedTransport({ maxResponseBytes = 1_000_000, maxTotalBytes = 4_000_000, onFailure = () => {}, onErrorMetadata = () => {} } = {}) {
   let total = 0;
   return async (input, init) => {
     const response = await fetch(input, { ...init, redirect: 'error' });
     if (!response.body) return response;
-    const reader = response.body.getReader(); let size = 0, cancelled = false;
+    const reader = response.body.getReader(); let size = 0, cancelled = false, errorText = '';
+    const decoder = new TextDecoder();
     return new Response(new ReadableStream({
       async pull(controller) {
         try {
           const { value, done } = await reader.read();
           if (cancelled) return;
-          if (done) { controller.close(); return; }
+          if (done) {
+            if (!response.ok) {
+              let error; try { error = JSON.parse(errorText).error; } catch {}
+              const apiCode = API_CODES.has(error?.code) ? error.code : 'unknown';
+              const apiParam = API_PARAMS.has(error?.param) ? error.param : /^tools(?:\[\d+\])?(?:\.function)?(?:\.parameters)?$/.test(error?.param || '') ? 'tools-schema' : 'unknown';
+              onErrorMetadata({ apiCode, apiParam });
+            }
+            controller.close(); return;
+          }
           size += value.byteLength; total += value.byteLength;
           if (size > maxResponseBytes || total > maxTotalBytes) {
             onFailure(); await reader.cancel(); controller.error(new Error('provider-byte-limit')); return;
           }
+          if (!response.ok && errorText.length < 8192) errorText += decoder.decode(value, { stream: true }).slice(0, 8192 - errorText.length);
           controller.enqueue(value);
         } catch { if (!cancelled) { onFailure(); controller.error(new Error('provider-stream-failed')); } }
       },
@@ -49,13 +61,14 @@ export async function code(box, task, provider, key, policy, { wallMs = 300000, 
   need(policy && typeof policy === 'object', 'missing-controller-policy');
   credentials = [...credentials, key]; credentialPrecheck([task, provider, policy], [], credentials);
   const control = await mkdtemp(join(tmpdir(), 'issue-control-'));
-  let session, timer, calls = 0, tools = 0, fatal, httpStatus = 0;
+  let session, timer, calls = 0, tools = 0, fatal, httpStatus = 0, apiCode = 'unknown', apiParam = 'unknown';
   try {
     const runtime = await ModelRuntime.create({ authPath: join(control, 'auth.json'), modelsPath: null,
       modelsStorePath: join(control, 'catalog.json'), allowModelNetwork: false, refreshOnCreate: false });
     need(['github-copilot', 'openai-compatible'].includes(provider.kind) && provider.api === 'openai-completions', 'unsupported-provider');
     const providerID = provider.kind === 'github-copilot' ? 'github-copilot' : 'issue-provider';
-    const boundedFetch = boundedTransport({ maxResponseBytes, maxTotalBytes, onFailure: () => { fatal = 'provider-byte-limit'; } });
+    const boundedFetch = boundedTransport({ maxResponseBytes, maxTotalBytes, onFailure: () => { fatal = 'provider-byte-limit'; },
+      onErrorMetadata: metadata => { apiCode = metadata.apiCode; apiParam = metadata.apiParam; } });
     const transport = async (...args) => { const response = await boundedFetch(...args); httpStatus = response.status; return response; };
     runtime.registerProvider(providerID, { baseUrl: provider.baseUrl, api: provider.api, authHeader: true,
       models: [{ id: provider.model, name: 'Owner selected model', api: provider.api, reasoning: false, input: ['text'],
@@ -93,7 +106,7 @@ export async function code(box, task, provider, key, policy, { wallMs = 300000, 
     const failedReason = assistants.find(m => !['stop', 'toolUse'].includes(m.stopReason))?.stopReason ?? assistants.at(-1)?.stopReason;
     const safeReason = ['stop', 'toolUse', 'length', 'error', 'aborted'].includes(failedReason) ? failedReason : 'unknown';
     // Only owned SDK enums and an HTTP status are exposed, never provider diagnostics.
-    need(assistants.length > 0 && assistants.at(-1).stopReason === 'stop' && assistants.every(m => ['stop', 'toolUse'].includes(m.stopReason)), `provider-incomplete-${safeReason}-http-${httpStatus}`);
+    need(assistants.length > 0 && assistants.at(-1).stopReason === 'stop' && assistants.every(m => ['stop', 'toolUse'].includes(m.stopReason)), `provider-incomplete-${safeReason}-http-${httpStatus}-api-${apiCode}-param-${apiParam}`);
     return { calls, tools }; // No transcript, summary, diagnostics, or raw command output leaves this function.
   } finally {
     clearTimeout(timer);
