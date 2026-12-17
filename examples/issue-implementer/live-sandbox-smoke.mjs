@@ -48,8 +48,33 @@ try {
   const probe = await box.exec(`test ! -e '${canaryPath}' && test ! -e /workspace/outside-canary && env`);
   need(probe.code === 0, 'smoke-file-leak');
   need(!probe.output.includes(key) && !probe.output.includes(canary), 'smoke-environment-leak');
-  const metrics = await code(box, task, provider, key, policy,
-    { wallMs: 180000, maxCalls: 6, maxTools: 12, credentials: [canary] });
+  const nativeFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = async (input, init) => {
+    const response = await nativeFetch(input, { ...init, redirect: 'error' });
+    if (!response.ok) {
+      const clone = response.clone(), reader = clone.body?.getReader();
+      let text = '', size = 0;
+      if (reader) {
+        try { while (size < 8192) { const part = await reader.read(); if (part.done) break; size += part.value.length; text += new TextDecoder().decode(part.value).slice(0, 8192 - text.length); } }
+        finally { void reader.cancel().catch(() => {}); }
+      }
+      let message = ''; try { const data = JSON.parse(text); message = String(data.error?.message || ''); } catch {}
+      const values = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(value => message.includes(`'${value}'`) || message.includes(`\"${value}\"`));
+      const category = /not supported|unsupported/i.test(message) ? 'unsupported' : /required|must be (?:provided|set)/i.test(message) ? 'required' : /invalid|only supports|must be one of/i.test(message) ? 'invalid-value' : 'unknown';
+      let body; try { body = JSON.parse(init?.body || '{}'); } catch { body = {}; }
+      const effort = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(body.reasoning_effort) ? body.reasoning_effort : body.reasoning_effort === undefined ? 'omitted' : 'other';
+      const roles = (body.messages || []).map(item => ['system', 'developer', 'user', 'assistant', 'tool'].includes(item.role) ? item.role : 'unknown');
+      // Fixed enums only: never print error messages, prompts, headers, URLs or keys.
+      console.log(JSON.stringify({ diagnostic: 'safe-provider-compatibility', request: requestCount + 1, status: response.status, category, reasoningValuesMentioned: values, sentReasoningEffort: effort, roles }));
+    }
+    requestCount++;
+    return response;
+  };
+  let metrics;
+  try { metrics = await code(box, task, provider, key, policy,
+    { wallMs: 180000, maxCalls: 6, maxTools: 12, credentials: [canary] }); }
+  finally { globalThis.fetch = nativeFetch; }
   await box.stop();
   const delta = changes(baseline, await collect(workspace, baseline), route);
   need(delta.length === 1 && delta[0].path === 'app.mjs' && !delta[0].delete, 'unexpected-smoke-change');
