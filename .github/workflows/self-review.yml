@@ -19,7 +19,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: bensincs/agentic-actions/.github/workflows/review.yml@9e756336e11006e769575418c7dda466263545d2
+    uses: bensincs/agentic-actions/.github/workflows/review.yml@d662f9744b89ee9dbd01468bb823dad046f6b126
     with:
       provider: openai-compatible
       model: gpt-6-sol
