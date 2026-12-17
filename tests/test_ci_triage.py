@@ -444,6 +444,8 @@ class TriageTests(unittest.TestCase):
         self.assertIn('workflows: [CI]', caller)
         self.assertIn('types: [completed]', caller)
         self.assertIn('workflow_dispatch:', caller)
+        self.assertIn('workflow-name:', caller)
+        self.assertIn("trusted-workflow: ${{ github.event_name == 'workflow_run' && 'CI' || inputs.workflow-name || 'CI' }}", caller)
         self.assertIn('model: gpt-6-sol', caller)
         self.assertIn('https://api.core42.ai/v1', caller)
         self.assertIn('secrets.CORE42_API_KEY', caller)

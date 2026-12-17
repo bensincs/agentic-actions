@@ -9,6 +9,11 @@ on:
         description: Completed failed CI run ID in this repository
         required: true
         type: string
+      workflow-name:
+        description: Exact target workflow name for manual investigation
+        default: CI
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
@@ -33,6 +38,6 @@ jobs:
       base-url: https://api.core42.ai/v1
       api: openai-completions
       run-id: ${{ inputs.run-id || '' }}
-      trusted-workflow: CI
+      trusted-workflow: ${{ github.event_name == 'workflow_run' && 'CI' || inputs.workflow-name || 'CI' }}
     secrets:
       provider-api-key: ${{ secrets.CORE42_API_KEY }}

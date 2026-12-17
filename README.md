@@ -1,9 +1,13 @@
 # agentic-actions
 
-A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. Two actions are available: a report-only PR reviewer and a daily, PR-only README maintainer.
+A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. Three actions are available: a report-only PR reviewer, a daily PR-only README maintainer, and a read-only CI failure investigator.
 
 ```text
 actions/
+  ci-triage/
+    action.yml
+    scripts/triage.py
+    README.md
   pr-review/
     action.yml
     scripts/review.py
@@ -11,6 +15,8 @@ actions/
     action.yml
     scripts/maintain.py
 .github/workflows/
+  triage-ci.yml             # Reusable CI-triage workflow
+  triage-this-ci.yml        # This repository's CI-triage caller
   maintain-readme.yml       # Reusable README workflow
   maintain-this-readme.yml  # Daily caller for this repository
   review.yml       # Reusable PR-review workflow
@@ -19,6 +25,14 @@ actions/
 ```
 
 Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. The reviewer and maintainer have separate prompts and permissions.
+
+## CI triage
+
+`actions/ci-triage/` investigates failed or timed-out workflows without running repository code or changing anything. It groups similar job failures and produces a diagnosis, evidence, uncertainty, and suggested next steps in the job summary and a report artifact. Logs and source are bounded and redacted on a best-effort basis; reports are advice, not proof of a root cause.
+
+Use the reusable workflow `.github/workflows/triage-ci.yml`. See [CI triage setup and limits](actions/ci-triage/README.md) for a caller example. It needs only `actions: read`, `contents: read`, and `pull-requests: read`, plus an explicitly supplied model credential. Both Copilot and OpenAI-compatible endpoints are supported. No comments, issues, code writes, or deployment retries are made.
+
+This repository's `triage-this-ci.yml` watches failed `CI` runs and skips forks. A trusted default-branch manual dispatch takes a failed `run-id` and its exact `workflow-name` (default `CI`); automatic runs remain restricted to `CI`. Its model is Core42 `gpt-6-sol`. Source is collected at the API-reported head SHA, which may differ from what a job checked out.
 
 ## PR reviewer
 
