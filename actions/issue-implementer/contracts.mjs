@@ -45,6 +45,8 @@ export function routeConfig(config, source, labels) {
   need(['none', 'setup'].includes(r.network), 'invalid-network');
   need(r.provider && ['github-copilot', 'openai-compatible'].includes(r.provider.kind) && r.provider.api === 'openai-completions', 'unsupported-provider');
   need(typeof r.provider.model === 'string' && /^[A-Za-z0-9._/-]{1,100}$/.test(r.provider.model), 'invalid-model');
+  need(r.provider.reasoningEffort === undefined || ['none', 'minimal', 'low', 'medium', 'high'].includes(r.provider.reasoningEffort), 'invalid-reasoning-effort');
+  need(r.provider.maxTokens === undefined || (Number.isSafeInteger(r.provider.maxTokens) && r.provider.maxTokens >= 256 && r.provider.maxTokens <= 16384), 'invalid-output-budget');
   const u = new URL(r.provider.baseUrl); need(u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash, 'invalid-provider-url');
   for (const flag of ['allow_public_target', 'allow_target_artifacts_in_source']) need(r[flag] === undefined || typeof r[flag] === 'boolean', 'invalid-visibility-policy');
   return structuredClone(r);
