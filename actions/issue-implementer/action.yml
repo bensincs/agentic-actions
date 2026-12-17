@@ -1,0 +1,58 @@
+name: Cross-repository issue implementer core
+description: Trusted phase entrypoint; use the pinned three-job reusable workflow, not this action alone.
+inputs:
+  phase:
+    description: select, prepare, target, code, or publish
+    required: true
+  input-dir:
+    description: Fixed directory for assignment artifacts
+    default: ''
+  output-dir:
+    description: Fixed directory for phase output
+    default: ''
+  proposal-dir:
+    description: Fixed directory for proposal artifact
+    default: ''
+  issue-number:
+    description: Source issue number
+    default: ''
+  source-token:
+    description: Source-only native read token
+    required: true
+  target-token:
+    description: Selected-target App token; never supplied to code phase
+    default: ''
+  provider-key:
+    description: Host-only provider key; code phase only
+    default: ''
+  app-slug:
+    description: Official token minter app-slug output; publisher only
+    default: ''
+outputs:
+  owner:
+    description: Strictly validated selected installation owner
+    value: ${{ steps.phase.outputs.owner }}
+  repository:
+    description: Strictly validated single target repository name
+    value: ${{ steps.phase.outputs.repository }}
+runs:
+  using: composite
+  steps:
+    - name: Install locked SDK without lifecycle hooks
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - name: Run trusted phase
+      id: phase
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        INPUT_DIR: ${{ inputs.input-dir }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        PROPOSAL_DIR: ${{ inputs.proposal-dir }}
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        SOURCE_TOKEN: ${{ inputs.source-token }}
+        TARGET_TOKEN: ${{ inputs.target-token }}
+        PROVIDER_KEY: ${{ inputs.provider-key }}
+        APP_SLUG: ${{ inputs.app-slug }}
+      run: node "$GITHUB_ACTION_PATH/cli.mjs" "$PHASE"

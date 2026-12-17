@@ -1,0 +1,75 @@
+import { createHash } from 'node:crypto';
+
+export function need(ok, code = 'invalid-contract') { if (!ok) throw new Error(code); }
+export const hash = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest('hex');
+export const sha = s => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s);
+export function repo(s) {
+  need(typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(s), 'invalid-repository');
+  need(!s.endsWith('.git'), 'invalid-repository'); return s;
+}
+export function pathName(p) {
+  need(typeof p === 'string' && p.length <= 240 && /^[A-Za-z0-9_./-]+$/.test(p), 'invalid-path');
+  need(p.split('/').every(x => x && x !== '.' && x !== '..') && !p.startsWith('-'), 'invalid-path');
+  return p;
+}
+export function protectedPath(p) {
+  return p.split('/').some(x => /^(?:\.git|\.github|\.pi|\.claude|\.codex|\.ssh|\.aws|\.azure|\.docker|\.config|node_modules|vendor|dist|build|coverage)$/i.test(x)) ||
+    /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.gitconfig|\.bashrc|\.bash_profile|\.zshrc|auth\.json|models\.json|settings\.json|credentials.*|.*\.(?:pem|key|p12)|AGENTS(?:\.override)?\.md|CLAUDE\.md)$/i.test(p);
+}
+export function routeConfig(config, source, labels) {
+  need(config?.version === 1 && Array.isArray(config.routes) && config.routes.length <= 50, 'invalid-config');
+  const routes = config.routes.filter(r => r.source === source && labels.includes(r.label));
+  need(routes.length === 1, 'ambiguous-route');
+  const r = routes[0]; repo(r.source); repo(r.target);
+  need(/^target:[a-z0-9-]{1,60}$/.test(r.label), 'invalid-route-label');
+  need(typeof r.branch === 'string' && /^[A-Za-z0-9][A-Za-z0-9_/-]{0,100}$/.test(r.branch) && !r.branch.includes('..') && !r.branch.includes('//') && !r.branch.endsWith('/'), 'invalid-branch');
+  need(typeof r.image === 'string' && /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/.test(r.image), 'image-must-be-digest-pinned');
+  need(Array.isArray(r.allow) && r.allow.length > 0 && r.allow.length <= 30, 'missing-allowlist');
+  r.allow.forEach(p => { pathName(p.endsWith('/') ? p.slice(0, -1) : p); need(!protectedPath(p), 'protected-allowlist'); });
+  for (const list of [r.setup, r.checks]) need(Array.isArray(list) && list.length <= 10 && list.every(c => typeof c === 'string' && c.length > 0 && c.length <= 4000), 'invalid-commands');
+  need(r.checks.length > 0, 'checks-required');
+  need(['none', 'setup'].includes(r.network), 'invalid-network');
+  need(r.provider && ['openai-completions', 'anthropic-messages'].includes(r.provider.api), 'unsupported-provider');
+  need(typeof r.provider.model === 'string' && /^[A-Za-z0-9._/-]{1,100}$/.test(r.provider.model), 'invalid-model');
+  const u = new URL(r.provider.baseUrl); need(u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash, 'invalid-provider-url');
+  need(r.allow_public_target === undefined || typeof r.allow_public_target === 'boolean', 'invalid-visibility-policy');
+  return structuredClone(r);
+}
+export function allowed(p, r) {
+  pathName(p); need(!protectedPath(p) && r.allow.some(a => a.endsWith('/') ? p.startsWith(a) : p === a), 'path-not-allowed');
+}
+export function files(input) {
+  need(Array.isArray(input) && input.length <= 1500, 'too-many-files');
+  let total = 0; const seen = new Set();
+  for (const f of input) {
+    pathName(f.path); need(!seen.has(f.path), 'duplicate-path'); seen.add(f.path);
+    need(f.mode === '100644' && typeof f.content === 'string' && f.content.length <= 350000 && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.content), 'unsupported-file');
+    const b = Buffer.from(f.content, 'base64');
+    need(b.toString('base64') === f.content && b.length <= 256000 && !b.includes(0) && Buffer.from(b.toString('utf8')).equals(b), 'unsupported-text');
+    need(f.hash === hash(b), 'file-hash-mismatch'); total += b.length;
+  }
+  need(total <= 4_000_000, 'snapshot-too-large');
+  for (const p of seen) { const parts = p.split('/'); parts.pop(); while (parts.length) { need(!seen.has(parts.join('/')), 'file-directory-conflict'); parts.pop(); } }
+  return input;
+}
+export function changes(base, candidate, r) {
+  files(base); files(candidate);
+  const a = new Map(base.map(f => [f.path, f])), b = new Map(candidate.map(f => [f.path, f]));
+  const changed = [...new Set([...a.keys(), ...b.keys()])].filter(p => a.get(p)?.hash !== b.get(p)?.hash).sort();
+  need(changed.length > 0 && changed.length <= 40, 'empty-or-oversized-change');
+  let bytes = 0;
+  const result = changed.map(p => { allowed(p, r); const f = b.get(p); bytes += f ? Buffer.byteLength(f.content, 'base64') : 0; return f || { path: p, delete: true }; });
+  need(bytes <= 512000, 'proposal-too-large'); return result;
+}
+export function apply(base, delta, r) {
+  need(Array.isArray(delta) && delta.length > 0 && delta.length <= 40, 'invalid-delta');
+  const m = new Map(base.map(f => [f.path, f])); const seen = new Set();
+  for (const f of delta) { allowed(f.path, r); need(!seen.has(f.path), 'duplicate-path'); seen.add(f.path); if (f.delete === true) { need(m.has(f.path) && Object.keys(f).length === 2, 'invalid-deletion'); m.delete(f.path); } else { files([f]); m.set(f.path, f); } }
+  const out = [...m.values()].sort((a,b) => a.path.localeCompare(b.path)); files(out);
+  need(hash(changes(base, out, r)) === hash(delta), 'noncanonical-delta'); return out;
+}
+export function binding(env = process.env) {
+  repo(env.GITHUB_REPOSITORY);
+  need(/^\d+$/.test(env.GITHUB_RUN_ID) && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT), 'invalid-run');
+  return { source: env.GITHUB_REPOSITORY, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT };
+}

@@ -5,6 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
+  issue-implementer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      - name: Install locked issue SDK without lifecycle hooks
+        run: npm ci --prefix actions/issue-implementer --ignore-scripts --no-audit --no-fund
+      - name: Real Docker and SDK isolation integration (required)
+        env:
+          REQUIRE_DOCKER: '1'
+        run: npm test --prefix actions/issue-implementer
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10

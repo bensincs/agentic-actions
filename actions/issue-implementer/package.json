@@ -1,0 +1,9 @@
+{
+  "name": "@agentic-actions/issue-implementer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": { "@earendil-works/pi-coding-agent": "1.10.0", "@sinclair/typebox": "0.34.41" }
+}
