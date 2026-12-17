@@ -25,6 +25,13 @@ class IssueWorkflowTests(unittest.TestCase):
         for use in re.findall(r'uses: (\S+)', text):
             self.assertRegex(use, r'@[0-9a-f]{40}$')
 
+    def test_rerunner_guard_uses_native_github_context_before_token_minting(self):
+        text = (ROOT / '.github/workflows/implement-issue.yml').read_text()
+        prepare_guard = text.split('  prepare:\n    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        self.assertIn('github.triggering_actor == github.actor', prepare_guard)
+        self.assertNotIn('env.', prepare_guard)
+        self.assertNotIn('github.event.issue.body', prepare_guard)
+
     def test_credentials_job_isolation_mint_scope_and_artifact_ids(self):
         text = (ROOT / '.github/workflows/implement-issue.yml').read_text()
         prepare, rest = text.split('\n  code:', 1)
