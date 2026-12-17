@@ -84,7 +84,7 @@ export async function setup(workspace, route, signal) {
 }
 export async function verify(root, baseline, candidate, route, signal) {
   const workspace = join(root, `verify-${randomUUID()}`); await materialize(workspace, candidate);
-  const before = hash(await collect(workspace));
+  const before = hash(await collect(workspace, baseline));
   await setup(workspace, route, signal);
   const box = new Sandbox(workspace, route); const results = [];
   try {
@@ -95,7 +95,7 @@ export async function verify(root, baseline, candidate, route, signal) {
     }
   } finally { await box.stop(); }
   // Setup and checks must not alter any publishable file. Build outputs are not candidates.
-  const after = new Map((await collect(workspace, candidate)).map(f => [f.path, f]));
+  const after = new Map((await collect(workspace, baseline)).map(f => [f.path, f]));
   for (const f of candidate) need(after.get(f.path)?.hash === f.hash && after.get(f.path)?.mode === f.mode, 'verification-mutated-candidate');
   need(before === hash(candidate), 'verification-input-mismatch');
   return results;

@@ -10,7 +10,13 @@ Use the immutable-pinned `.github/workflows/implement-issue.yml` reusable workfl
 2. **Code:** no App private key or target token. Native source read token fetches task text in memory, checks its prepared hash, and never puts it in artifacts. A host-only provider credential goes through Pi SDK 1.10.0 `ModelRuntime.setRuntimeApiKey` under the selected provider identity. Before materialization, setup, target execution or a provider prompt, exact known provider/source credentials are refused in assignment, task, baseline bytes and reviewed profiles/commands. Empty resource loader, fresh empty control cwd, in-memory settings/session, retries/compaction disabled. No built-in tools: `docker_bash` is the exact asserted active allowlist. It implements all reads/edits/writes/commands inside Docker. Model summaries are discarded. Stop/remove the coding container before deriving changes. Reconstruct the exact candidate from baseline plus allowed changes; run reviewed setup/check commands in a new container/workspace, with no agent caches. Hash-check candidate files after verification.
 3. **Publish:** no provider key or target execution. Re-fetch source actor, issue/body version/labels, reviewed config/default-branch commit, target actor, visibility and base. Re-download immutable artifacts from this run/attempt, revalidate contracts, re-fetch baseline. Mint a new single-target App contents/PR write token. Create a new branch only; GraphQL `createCommitOnBranch` uses `expectedHeadOid`. Require GitHub's valid verified signature and official minter `app-slug[bot]` author before creating a draft PR. No copied bot identity, git author override, PAT, force/reset/delete, issue-close API, approval, merge or deployment.
 
-The App private key's trust domain is **larger than action routing**: anyone who can directly obtain it can bypass route selection and mint other installation-scoped tokens. Install the App only on approved target repositories. Restrict source secret access; use a protected default-branch GitHub environment with appropriate reviewers/branch restrictions. Never expose the key to pull-request code or arbitrary callers. Different target owners require installations of that App in those explicitly routed owners. Source/target owners and App setup must be chosen by the owner before live activation. App scope is not `repo.permissions.push`; there is no such preflight.
+The App private key's trust domain is **larger than action routing**: anyone who can directly obtain it can bypass route selection and mint other installation-scoped tokens. Install the App only on approved target repositories. Store the private key **only** as `ISSUE_APP_PRIVATE_KEY` in the protected source Environment, restricted to the protected default branch with appropriate reviewers. Protect that default branch and review workflow/config changes. Never create a repository/organization secret fallback containing that key: source write maintainers could otherwise exfiltrate it through a PR workflow without the Environment gate. Never expose the key to pull-request code or arbitrary callers. Different target owners require installations of that App in those explicitly routed owners. Source/target owners and App setup must be chosen by the owner before live activation. App scope is not `repo.permissions.push`; there is no such preflight.
+
+**Activation prerequisite — target CI:** App-created **draft PRs can trigger other target-repository workflows before human review**. Draft status is not approval or a security barrier. App tokens do not get ordinary `GITHUB_TOKEN` workflow-recursion suppression. Before opting in, the owner must:
+
+- Review target PR-triggered workflows, including `pull_request` and `pull_request_target`, and any downstream automation.
+- Ensure unreviewed candidates cannot access production secrets, writable credentials or deployment capabilities without an appropriate human approval boundary. Do not execute candidate code in a privileged `pull_request_target` context.
+- Keep workflow approval and merge manual; this action never approves workflows or PRs. Isolation of this action's jobs does not protect other target CI.
 
 ## Reviewed source configuration
 
@@ -65,15 +71,15 @@ jobs:
     uses: bensincs/agentic-actions/.github/workflows/implement-issue.yml@WRAPPER_COMMIT_SHA
     with:
       environment: issue-implementer
+      app-client-id: ${{ vars.ISSUE_APP_CLIENT_ID }}
     secrets:
-      app-client-id: ${{ secrets.ISSUE_APP_CLIENT_ID }}
-      app-private-key: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}
+      ISSUE_APP_PRIVATE_KEY: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}
       openai-provider-key: ${{ secrets.ISSUE_OPENAI_PROVIDER_KEY }}
       # Instead, for provider.kind: github-copilot:
       # copilot-provider-key: ${{ secrets.ISSUE_COPILOT_PROVIDER_KEY }}
 ```
 
-Configure the protected `issue-implementer` environment in the source. Never use `secrets: inherit`. The reusable workflow has no issue hook of its own. It accepts only actual `pi:implement` label events on the source default branch.
+Configure the protected `issue-implementer` Environment in the source and store `ISSUE_APP_PRIVATE_KEY` there only. Set the nonsecret repository variable `ISSUE_APP_CLIENT_ID`. The caller must explicitly pass the **same physical secret name**, even when it exists only in the Environment; secret names cannot contain hyphens. As documented in [GitHub's reusable workflow guide](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows), the called job declaring `environment` receives that Environment's same-name value. `required: true` checks that the caller passes the secret, **not** that it is nonempty; an absent/empty key cannot mint a token. Never use `secrets: inherit` or a repository/organization key fallback. Only prepare/publish declare the App Environment and reference the key; code declares neither and receives no App key value. The reusable workflow has no issue hook of its own. It accepts only actual `pi:implement` label events on the source default branch.
 
 ## Contracts and artifacts
 
@@ -83,7 +89,7 @@ All JSON is version 1 and fixed-name; no tar extraction or patch application. Im
 - `baseline.json`: sorted bounded `{path, mode:"100644"|"100755", content:<canonical base64>, hash:<SHA256 bytes>}` files from immutable base.
 - `proposal.json`: assignment/baseline hashes, binding, canonical bounded file additions/replacements or `{path,delete:true}`, candidate hash, one `{index,commandHash,exit:0}` result for each reviewed check. No command output, summaries, transcripts, provider diagnostics, SDK cache, or credentials.
 
-The model cannot access these host-side artifacts. The publisher validates all paths/hashes/modes/bounds again and derives the candidate independently. Known credential values are refused in outbound files. Sensitive credential paths are refused in the snapshot; this is **not** a general secret scanner. Owners must not route repositories containing committed secrets. Failure output is deliberately inert.
+The model cannot access these host-side artifacts. It receives a separate credential-checked **controller policy** containing only reviewed allowed paths, exact setup/check commands, image/runtime/network constraints and immutable-file rules. No repository identities, App data or other assignment metadata is copied into that policy. It is supplied as trusted system constraints separately from untrusted issue task data; issue/repository text cannot grant permissions. Host path/check enforcement remains authoritative. The publisher validates all paths/hashes/modes/bounds again and derives the candidate independently. Known credential values are refused in outbound files. Sensitive credential paths are refused in the snapshot; this is **not** a general secret scanner. Owners must not route repositories containing committed secrets. Failure output is deliberately inert.
 
 ## Sandbox and bounds
 
@@ -93,7 +99,7 @@ Containers use the nonroot runner uid/gid, read-only rootfs, dropped capabilitie
 
 Limits: 1,500 regular files, 256 KB/file, 4 MB baseline/candidate, 40 changed files/512 KB changed content, 32 KB issue task, 12 model calls, 1 MB received/provider response and 4 MB aggregate (checked during streaming, including error bodies), 50 tool calls, 5 minutes model wall time, 60 seconds/tool or reviewed command, 64 KB combined command output, at most 10 setup and 10 check commands. Job timeout is an additional outer bound. Timeouts/output overflow kill the entire owned container. Cleanup targets only exact generated names; cleanup failure blocks host diff. No automatic provider/write retries. Only completed terminal `stop` is accepted; intermediate assistant turns must be `stop` or `toolUse`. Length/max-token, errors, aborted/content-filter and unexpected/incomplete states block proposal creation even after an earlier edit and regardless of independent check results.
 
-Root-level `node_modules`, `dist`, `build`, `coverage`, `.cache` are ignored **only when absent from the tracked baseline**. They never enter a candidate. Fresh verification starts without them, so hidden agent-only dependencies cannot satisfy checks. Other generated files are subject to ordinary bounds and allowlist rules. `.git`, `.github`, global agent/credential configuration paths, and sensitive files cannot be changed even through a broad allowlist.
+Root-level `node_modules`, `dist`, `build`, `coverage`, `.cache` are ignored **only when absent from the tracked baseline**. Untracked generated directories absent from the baseline never enter a candidate. Tracked unchanged contents are retained, including in fresh verification. Otherwise fresh verification starts without them, so hidden agent-only dependencies cannot satisfy checks. Other generated files are subject to ordinary bounds and allowlist rules. `.git`, `.github`, global agent/credential configuration paths, and sensitive files cannot be changed even through a broad allowlist.
 
 ## Ownership, failure and limits
 

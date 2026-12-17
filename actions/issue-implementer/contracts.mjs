@@ -12,9 +12,22 @@ export function pathName(p) {
   need(p.split('/').every(x => x && x !== '.' && x !== '..') && !p.startsWith('-'), 'invalid-path');
   return p;
 }
+const protectedComponent = /^(?:\.git|\.github|\.pi|\.claude|\.codex|\.ssh|\.aws|\.azure|\.docker|\.config|node_modules|vendor|dist|build|coverage)$/i;
+const protectedFile = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.gitconfig|\.bashrc|\.bash_profile|\.zshrc|auth\.json|models\.json|settings\.json|credentials.*|.*\.(?:pem|key|p12)|AGENTS(?:\.override)?\.md|CLAUDE\.md)$/i;
 export function protectedPath(p) {
-  return p.split('/').some(x => /^(?:\.git|\.github|\.pi|\.claude|\.codex|\.ssh|\.aws|\.azure|\.docker|\.config|node_modules|vendor|dist|build|coverage)$/i.test(x)) ||
-    /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.gitconfig|\.bashrc|\.bash_profile|\.zshrc|auth\.json|models\.json|settings\.json|credentials.*|.*\.(?:pem|key|p12)|AGENTS(?:\.override)?\.md|CLAUDE\.md)$/i.test(p);
+  return p.split('/').some(x => protectedComponent.test(x)) || protectedFile.test(p);
+}
+export function executionPolicy(route) {
+  // Deliberate projection: no repository identities, provider config, or App data.
+  return {
+    allowedPaths: [...route.allow], setup: [...route.setup], checks: [...route.checks],
+    runtime: { image: route.image, workspace: '/workspace', tools: ['docker_bash'],
+      constraints: 'Nonroot Docker only; no host tools, credentials, Docker socket or .git metadata. Read-only rootfs; 1 CPU, 1 GiB RAM, 64 PIDs; 60 seconds/command, 64 KB output. Required runtimes must already exist in the reviewed image; no host fallback.' },
+    network: { coding: 'none', checks: 'none', setup: route.network === 'setup' ? 'bridge (public anonymous downloads only; no credentials)' : 'none' },
+    files: { protectedComponent: protectedComponent.toString(), protectedFile: protectedFile.toString(),
+      constraints: 'Allowed paths are exact files or directory prefixes ending in /. Protected paths remain forbidden even if allowed. Only regular non-executable UTF-8 files without NUL may change; preserve unchanged binary/executable assets and modes. No symlinks, submodules, hardlinks or chmod. At most 40 changed files / 512 KB changed content. No Git operations or workflow changes. Independent fresh setup/checks must pass without mutating publishable files; no agent-only caches/dependencies.',
+      ignoredRootDirectoriesOnlyIfAbsentFromBaseline: ['node_modules', 'dist', 'build', 'coverage', '.cache'] },
+  };
 }
 export function routeConfig(config, source, labels) {
   need(config?.version === 1 && Array.isArray(config.routes) && config.routes.length <= 50, 'invalid-config');

@@ -16,7 +16,7 @@ test('CLI credential precheck precedes workspace/materialize/setup/provider; saf
     for (const location of ['task', 'assignment', 'setup', 'checks', 'baseline-provider', 'baseline-source', 'safe']) {
       const marker = join(root, `executed-${location}`), fetched = join(root, `fetched-${location}`);
       const task = { title: 'Synthetic task', body: location === 'task' ? env.OPENAI_PROVIDER_KEY : 'Fix synthetic arithmetic' };
-      const a = { version: 1, number: 1, source: env.GITHUB_REPOSITORY, binding: binding(env), taskHash: hash(task), route: { image: `node@sha256:${'a'.repeat(64)}`, setup: [], checks: ['true'], provider: { kind: 'openai-compatible', api: 'openai-completions', model: 'synthetic', baseUrl: 'https://provider.example/v1' } } };
+      const a = { version: 1, number: 1, source: env.GITHUB_REPOSITORY, binding: binding(env), taskHash: hash(task), route: { allow: ['src/'], network: 'none', image: `node@sha256:${'a'.repeat(64)}`, setup: [], checks: ['true'], provider: { kind: 'openai-compatible', api: 'openai-completions', model: 'synthetic', baseUrl: 'https://provider.example/v1' } } };
       if (location === 'assignment') a.profile = { nested: env.SOURCE_TOKEN };
       if (['setup', 'checks'].includes(location)) a.route[location] = [`printf ${env.OPENAI_PROVIDER_KEY} > would-execute`];
       const bytes = Buffer.from(location === 'baseline-provider' ? `\0${env.OPENAI_PROVIDER_KEY}` : location === 'baseline-source' ? env.SOURCE_TOKEN : 'safe');
