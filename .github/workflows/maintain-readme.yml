@@ -41,7 +41,7 @@ jobs:
     steps:
       - name: Maintain README using pinned source (not caller source)
         # Publish this core commit before publishing/using the wrapper commit.
-        uses: bensincs/agentic-actions/actions/readme-maintainer@4a614302069f6910e2161b5219ad112a69981f63
+        uses: bensincs/agentic-actions/actions/readme-maintainer@fe9d6e7577ef890b7e9d8f06dedf482bdf98a753
         with:
           provider: ${{ inputs.provider }}
           model: ${{ inputs.model }}
