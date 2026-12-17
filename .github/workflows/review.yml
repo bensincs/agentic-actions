@@ -1,0 +1,55 @@
+name: Pi PR review
+on:
+  workflow_call:
+    inputs:
+      provider:
+        description: github-copilot or openai-compatible
+        required: true
+        type: string
+      model:
+        description: Exact provider model ID
+        required: true
+        type: string
+      base-url:
+        description: Trusted HTTPS OpenAI-compatible API base URL
+        default: ''
+        type: string
+      api:
+        description: openai-completions or openai-responses
+        default: openai-completions
+        type: string
+      pr-number:
+        description: Open same-repository PR number for workflow_dispatch
+        default: ''
+        type: string
+    secrets:
+      copilot-github-token:
+        description: Dedicated Copilot credential, never the automatic GitHub token
+        required: false
+      provider-api-key:
+        description: Compatible endpoint API key
+        required: false
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Review using pinned reviewer source (not caller source)
+        # Publish this core commit before publishing/using the wrapper commit.
+        uses: bensincs/agentic-actions@5683188114d4bb1126a1fae39b8808673fd781ed
+        with:
+          provider: ${{ inputs.provider }}
+          model: ${{ inputs.model }}
+          base-url: ${{ inputs.base-url }}
+          api: ${{ inputs.api }}
+          pr-number: ${{ inputs.pr-number }}
+          github-token: ${{ github.token }}
+          copilot-github-token: ${{ secrets.copilot-github-token }}
+          provider-api-key: ${{ secrets.provider-api-key }}
