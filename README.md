@@ -1,19 +1,24 @@
 # agentic-actions
 
-A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. The first implemented action is a report-only PR reviewer.
+A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. Two actions are available: a report-only PR reviewer and a daily, PR-only README maintainer.
 
 ```text
 actions/
   pr-review/
     action.yml
     scripts/review.py
+  readme-maintainer/
+    action.yml
+    scripts/maintain.py
 .github/workflows/
+  maintain-readme.yml       # Reusable README workflow
+  maintain-this-readme.yml  # Daily caller for this repository
   review.yml       # Reusable PR-review workflow
   self-review.yml  # This repository calls the reusable workflow
   ci.yml           # Tests and workflow lint
 ```
 
-Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. No other agent tasks are implemented yet.
+Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. The reviewer and maintainer have separate prompts and permissions.
 
 - Fetches PR metadata, file inventory, and the complete raw diff through GitHub REST.
 - Reviews **same-repository, open PRs only**. Fork PRs skip without invoking a provider, including manual requests.
@@ -21,7 +26,53 @@ Each action lives in its own directory under `actions/`. Reusable workflows stay
 - Produces a sanitized job summary and a `review.md` artifact (7-day retention).
 - A successful job means a review was generated, **not** that the PR is safe or has no findings. Do not use this as a required approval/security gate.
 
-## Reusable workflow
+## README maintainer
+
+The second action reads the current default branch and proposes changes to **root `README.md` only**. It uses simple, factual language. It creates or updates one PR on `agentic-actions/readme-maintainer`. It never writes the default branch, approves, or merges. No change means no branch or PR updates. Review every proposal; model output can be wrong.
+
+Create this caller on your trusted default branch. The schedule belongs in the caller, not the reusable workflow. `v1.2.0` is the planned maintainer release; use it only after publication. Prefer an audited 40-character **wrapper commit SHA**.
+
+```yaml
+name: Maintain README
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: readme-maintainer
+  cancel-in-progress: false
+jobs:
+  maintain:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: bensincs/agentic-actions/.github/workflows/maintain-readme.yml@v1.2.0
+    with:
+      provider: openai-compatible
+      model: your-model-id
+      base-url: https://models.example.com/v1
+      api: openai-completions
+    secrets:
+      provider-api-key: ${{ secrets.README_API_KEY }}
+```
+
+For Copilot, set `provider: github-copilot`, choose an exact available model, omit `base-url`, and map only `copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}`. Both providers use the same isolation as the reviewer. Inputs are `provider`, `model`, `base-url`, and `api`; scoped provider secrets have the same names as the reviewer. The composite `actions/readme-maintainer` additionally requires `github-token`. Prefer the wrapper: it supplies a dedicated trusted job, default-branch/event guard, 15-minute timeout, and publication concurrency. Direct callers must supply the same safeguards and use a clean trusted Linux runner. Use each action once per job.
+
+This repository's `.github/workflows/maintain-this-readme.yml` runs daily at **05:00 UTC (09:00 UAE)** and supports manual dispatch on the default branch. It uses **`gpt-6-sol`**, Core42 `https://api.core42.ai/v1`, Chat Completions, and only the repository provider secret **`CORE42_API_KEY`**. The caller pins the wrapper; the wrapper pins its own source action. Provider calls consume quota. Scheduled runs can be delayed by GitHub.
+
+### README safety and limits
+
+- No target checkout, commands, tests, plugins, or project configuration discovery. The REST client fetches one immutable default-branch snapshot. Pi has no tools and receives only the selected provider credential, never the GitHub REST token. The reviewer helper supplies process isolation; its PR-review prompt is explicitly replaced.
+- Evidence includes the complete existing README, root manifests, actual action/workflow text, and selected source/test files. Selection is deterministic: manifests first, YAML interfaces next, then source paths in lexical order. Filenames alone are not facts. Coverage omissions are supplied to the model. Unsupported files are not guessed from their names.
+- Bounds: 5,000 tree entries, 32 evidence files plus README, 48,000 UTF-8 bytes per file/README, 240,000 combined evidence bytes, 2 MB per REST response, 2 MB combined process output, 64 KB model JSON response, 240-second Pi timeout. Files are never truncated. Oversize essential manifests/action/workflow text fails; other oversize files are counted as omitted. Unsupported selected binary text fails. Hidden paths except workflow files, secret-like paths, dependency/build directories, symlinks/submodules, and non-allowlisted files are excluded. This is not general secret detection: unknown secrets accidentally committed in allowed public source can reach the provider.
+- Model output must be a complete validated JSON document containing README text, not commands or paths. Empty, truncated, oversized, known-credential-bearing, heavily shortened, placeholder, or malformed output fails. Existing fenced examples and HTTP links must remain intact; changes needing those edits require manual maintenance. Warnings are preserved by instruction, not a proof of semantic equivalence. Prompt injection and documentation errors remain possible.
+- A dedicated fixed branch is not enough to prove ownership. Every ahead commit must be verified by GitHub as signed, attributed to `github-actions[bot]` as author/committer, carry the fixed action marker, have one parent, and change only regular `README.md`. Existing PRs must also have the bot creator, fixed marker, same-repository head and expected base. Human/foreign/unsigned commits, edited ownership markers, extra files, changed default README, or retained closed/merged branches fail for manual reconciliation. GitHub App-authenticated REST commits must be signed by GitHub; if unavailable, publication fails rather than weakening checks. Do not edit the maintainer branch by hand. After merge/closure, let the repository's normal branch cleanup remove it, or reconcile it manually before another proposal.
+- Before model generation, known-blocked Actions PR policy fails with an owner-decision message. Missing policy-read permission may prevent detecting this early; actual publication failures still fail. Contents-write and PR-write permissions and repository permission to let Actions create PRs are required. This action never changes repository policy. This repository's owner must decide whether to enable that permission; local tests do not establish it is enabled.
+- Before publication, the script rechecks default and maintainer state. Git object writes contain only README changes. Creating a ref requires absence; updates are non-forced fast-forwards whose parent is the checked branch head. This rejects ordinary competing forward commits without overwriting them. REST has no transaction covering default ref, maintainer ref, and PR creation: movement after final reads, ref deletion/backward movement, PR edits, and uncertain network outcomes remain race limitations. Never automatically retry uncertain writes. The next run reconciles a verified branch-only publication and can create its missing PR; other conflicts require manual intervention. No forced updates, deletes, automatic approvals, or merges.
+- The automatic `GITHUB_TOKEN` is used only for REST writes. Its PR events generally **do not trigger other workflows**. Do not work around this with a personal token. Run required checks through your normal approved process. Summaries contain only sanitized status, never raw model output, diagnostics, evidence bundles, or credentials. No maintainer artifacts are uploaded.
+
+## Reusable PR-review workflow
 
 Create `.github/workflows/pi-review.yml` in the caller repository. The examples use the `v1.1.0` release tag. For production, replace `v1.1.0` with an audited **40-character commit SHA** from this repository; update that pin deliberately when upgrading.
 
@@ -138,7 +189,7 @@ The composite `actions/pr-review/action.yml` provides the same inputs plus requi
 
 Reusable workflow checkout defaults to the **caller**, and `github.workflow_ref` also identifies the caller. This project does neither. The wrapper uses `bensincs/agentic-actions/actions/pr-review@<fixed-source-commit>` as a composite action. GitHub downloads that action source; `github.action_path` resolves its bundled Python script. No target repository is checked out at runtime.
 
-Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref. The original `v1` tag remains unchanged; `v1.1.0` introduces the `actions/` collection layout.
+Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref. The original `v1` tag remains unchanged; `v1.1.0` introduces the `actions/` collection layout. The README maintainer is planned for `v1.2.0`; historical release tags must not move. For the maintainer, commit core source first, then its wrapper pin, then the own-repository caller pin to that wrapper commit. Publish those commits in order before enabling the caller. `github.action_path` also resolves the bundled sibling reviewer helper from the same pinned source repository, not from caller files.
 
 ## Tests
 
@@ -148,4 +199,4 @@ PI_TEST_EXECUTABLE="$(command -v pi)" python3 -m unittest discover -s tests -v
 actionlint
 ```
 
-Tests use standard-library unittest, mock GitHub/CLI fixtures, and (when `PI_TEST_EXECUTABLE` is set) the real Pi CLI against a local fake streaming Chat Completions server with a dummy key. No external model requests. Copilot authentication/model access and Responses interoperability are configuration/mocked coverage, **not live-provider verified**. CI installs pinned Pi and enables the loopback integration test. Workflow lint uses actionlint 1.7.7. CI checks source resolution uses a fixed action commit, not the caller's checkout/ref.
+Tests cover both actions, including README evidence bounds, output checks, ownership, no-change behavior, PR creation/update, drift and partial publication. They use standard-library unittest, mock GitHub/CLI fixtures, and (when `PI_TEST_EXECUTABLE` is set) the real Pi CLI against a local fake streaming Chat Completions server with a dummy key. No external model requests. Copilot authentication/model access and Responses interoperability are configuration/mocked coverage, **not live-provider verified**. CI installs pinned Pi and enables the loopback integration test. Workflow lint uses actionlint 1.7.7. CI checks source resolution uses a fixed action commit, not the caller's checkout/ref.

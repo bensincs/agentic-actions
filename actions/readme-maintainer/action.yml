@@ -1,0 +1,50 @@
+name: Pi README maintainer
+description: Propose factual root README updates in one bot-owned PR; never merge
+inputs:
+  provider:
+    description: github-copilot or openai-compatible
+    required: true
+  model:
+    description: Exact provider model ID
+    required: true
+  base-url:
+    description: Trusted HTTPS OpenAI-compatible API base URL
+    default: ''
+  api:
+    description: openai-completions or openai-responses
+    default: openai-completions
+  github-token:
+    description: Automatic GitHub token with contents write and pull-requests write; never passed to Pi
+    required: true
+  copilot-github-token:
+    description: Dedicated Copilot credential, not the automatic GitHub token
+    default: ''
+  provider-api-key:
+    description: Compatible endpoint API key
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '22.19.0'
+    - name: Install pinned Pi CLI
+      shell: bash
+      env:
+        PI_INSTALL: ${{ runner.temp }}/agentic-readme-pi
+      run: npm install --prefix "$PI_INSTALL" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+    - name: Propose README update without tools or checkout
+      shell: bash
+      env:
+        ACTION_SOURCE: ${{ github.action_path }}
+        PI_INSTALL: ${{ runner.temp }}/agentic-readme-pi
+        PROVIDER: ${{ inputs.provider }}
+        MODEL: ${{ inputs.model }}
+        BASE_URL: ${{ inputs.base-url }}
+        API: ${{ inputs.api }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        COPILOT_GITHUB_TOKEN: ${{ inputs.copilot-github-token }}
+        PROVIDER_API_KEY: ${{ inputs.provider-api-key }}
+      run: |
+        export PATH="$PI_INSTALL/node_modules/.bin:$PATH"
+        python3 "$ACTION_SOURCE/scripts/maintain.py"
