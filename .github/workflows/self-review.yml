@@ -1,0 +1,30 @@
+name: Self-review (Core42 Compass)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: Open same-repository PR number to review
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: self-review-${{ github.event.pull_request.number || inputs.pr-number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: bensincs/agentic-actions/.github/workflows/review.yml@9e756336e11006e769575418c7dda466263545d2
+    with:
+      provider: openai-compatible
+      model: gpt-6-sol
+      base-url: https://api.core42.ai/v1
+      api: openai-completions
+      pr-number: ${{ inputs.pr-number || '' }}
+    secrets:
+      provider-api-key: ${{ secrets.CORE42_API_KEY }}

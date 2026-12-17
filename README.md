@@ -90,6 +90,10 @@ jobs:
 
 Do not use `pull_request_target`, `secrets: inherit`, privileged caller tokens, or untrusted provider/model/URL inputs. Same-repository contributors who can modify caller workflows must already be trusted with the selected secrets. The wrapper skips fork events before installing Pi. The script rechecks the API's actual head repository for manual calls and defense in depth. Do not pass secrets to fork workflows.
 
+## This repository's self-review
+
+`.github/workflows/self-review.yml` calls the same published, SHA-pinned reusable workflow on same-repository PRs. It uses Core42 Compass at `https://api.core42.ai/v1`, model `gpt-6-sol`, and the repository Actions secret `CORE42_API_KEY`, mapped only to `provider-api-key`. It can also be dispatched manually with an open PR number. Fork PRs skip; concurrent runs for the same PR are cancelled. Provider calls consume the configured Compass quota. The key stays in GitHub Actions, never source or local configuration. Other repositories supply their own credentials.
+
 ## Interface
 
 `.github/workflows/review.yml` accepts:

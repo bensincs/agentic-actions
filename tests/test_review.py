@@ -206,6 +206,20 @@ class ReviewTests(unittest.TestCase):
             self.assertNotIn("secret", out.getvalue())
             self.assertEqual(report, (Path(tmp) / "summary").read_text())
 
+    def test_self_review_uses_pinned_workflow_and_scoped_compass_secret(self):
+        workflow = (ROOT / ".github/workflows/self-review.yml").read_text()
+        self.assertIn("bensincs/agentic-actions/.github/workflows/review.yml@"
+                      "9e756336e11006e769575418c7dda466263545d2", workflow)
+        for setting in ("provider: openai-compatible", "model: gpt-6-sol",
+                        "base-url: https://api.core42.ai/v1", "api: openai-completions",
+                        "provider-api-key: ${{ secrets.CORE42_API_KEY }}",
+                        "contents: read", "pull-requests: read", "workflow_dispatch:",
+                        "github.event.pull_request.head.repo.full_name == github.repository"):
+            self.assertIn(setting, workflow)
+        for forbidden in ("pull_request_target", "secrets: inherit", "checkout", "contents: write",
+                          "pull-requests: write", "gpt-4o"):
+            self.assertNotIn(forbidden, workflow)
+
     def test_reusable_source_is_fixed_not_caller_checkout(self):
         workflow = (ROOT / ".github/workflows/review.yml").read_text()
         self.assertRegex(workflow, r"uses: bensincs/agentic-actions@[0-9a-f]{40}")
