@@ -19,7 +19,7 @@ let root, box;
 try {
   need(typeof key === 'string' && key.length > 0, 'missing-smoke-key');
   const provider = { kind: 'openai-compatible', api: 'openai-completions',
-    baseUrl: 'https://api.core42.ai/v1', model: 'gpt-6-sol', reasoningEffort: 'low', maxTokens: 8192 };
+    baseUrl: 'https://api.core42.ai/v1', model: 'gpt-6-sol', reasoningEffort: 'none', maxTokens: 8192 };
   const route = { image: IMAGE, allow: ['app.mjs'], setup: [], checks: ['node test.mjs'], network: 'none', provider };
   const file = (path, content, mode = '100644') => {
     const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
