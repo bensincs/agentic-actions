@@ -18,6 +18,8 @@ class IssueWorkflowTests(unittest.TestCase):
         pins = re.findall(r'uses: bensincs/agentic-actions/actions/issue-implementer@([0-9a-f]{40})', text)
         self.assertEqual(len(pins), 5)
         self.assertEqual(len(set(pins)), 1)
+        subprocess.run(['git', 'merge-base', '--is-ancestor', pins[0], 'HEAD'], cwd=ROOT, check=True)
+        subprocess.run(['git', 'diff', '--exit-code', pins[0], '--', 'actions/issue-implementer'], cwd=ROOT, check=True)
         for path in ['cli.mjs', 'model.mjs', 'package-lock.json', 'action.yml']:
             subprocess.run(['git', 'cat-file', '-e', f'{pins[0]}:actions/issue-implementer/{path}'], cwd=ROOT, check=True)
         for use in re.findall(r'uses: (\S+)', text):
@@ -36,7 +38,8 @@ class IssueWorkflowTests(unittest.TestCase):
         self.assertNotIn('app-private-key', code)
         self.assertNotIn('target-token:', code)
         self.assertNotIn('create-github-app-token', code)
-        self.assertIn('provider-key: ${{ secrets.provider-key }}', code)
+        self.assertIn('copilot-provider-key: ${{ secrets.copilot-provider-key }}', code)
+        self.assertIn('openai-provider-key: ${{ secrets.openai-provider-key }}', code)
         self.assertNotIn('provider-key', publisher)
         self.assertIn('permission-contents: write', publisher)
         self.assertIn('permission-pull-requests: write', publisher)

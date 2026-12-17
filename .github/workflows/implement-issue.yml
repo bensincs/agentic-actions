@@ -11,8 +11,10 @@ on:
         required: true
       app-private-key:
         required: true
-      provider-key:
-        required: true
+      copilot-provider-key:
+        required: false
+      openai-provider-key:
+        required: false
 permissions:
   contents: read
   issues: read
@@ -37,7 +39,7 @@ jobs:
       # No target token exists until source actor and reviewed routing pass.
       - name: Select route and verify source maintainer
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
         with:
           phase: select
           source-token: ${{ github.token }}
@@ -54,7 +56,7 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
       - name: Verify target maintainer and capture immutable baseline
-        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
         with:
           phase: prepare
           source-token: ${{ github.token }}
@@ -89,11 +91,12 @@ jobs:
           merge-multiple: true
       # No App secret/token is referenced in this job. Provider key stays on the host.
       - name: Isolated SDK coding and independent fresh verification
-        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
         with:
           phase: code
           source-token: ${{ github.token }}
-          provider-key: ${{ secrets.provider-key }}
+          copilot-provider-key: ${{ secrets.copilot-provider-key }}
+          openai-provider-key: ${{ secrets.openai-provider-key }}
           input-dir: ${{ runner.temp }}/issue-snapshot
           output-dir: ${{ runner.temp }}/issue-proposal
       - name: Upload bounded candidate and inert check results only
@@ -127,7 +130,7 @@ jobs:
           merge-multiple: true
       - name: Re-fetch source actor and current route before minting write credentials
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
         with:
           phase: target
           source-token: ${{ github.token }}
@@ -144,7 +147,7 @@ jobs:
           permission-pull-requests: write
       # No provider key, Docker, checkout of target, or candidate execution here.
       - name: Revalidate and publish verified App-signed candidate for human review
-        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
         with:
           phase: publish
           source-token: ${{ github.token }}
