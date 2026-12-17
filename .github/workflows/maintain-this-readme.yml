@@ -14,7 +14,7 @@ jobs:
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    uses: bensincs/agentic-actions/.github/workflows/maintain-readme.yml@16e163b1d8af81f1a10272bb14efc7530bb6ad42
+    uses: bensincs/agentic-actions/.github/workflows/maintain-readme.yml@d7bfc6ad43c5a10d75f5927462f3f90029f1bfbf
     with:
       provider: openai-compatible
       model: gpt-6-sol
