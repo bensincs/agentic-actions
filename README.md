@@ -1,6 +1,19 @@
 # agentic-actions
 
-A reusable, report-only GitHub PR reviewer using [Pi](https://pi.dev) **1.10.0**. No other agent tasks.
+A collection of reusable agent-powered GitHub Actions and workflows using [Pi](https://pi.dev) **1.10.0**. The first implemented action is a report-only PR reviewer.
+
+```text
+actions/
+  pr-review/
+    action.yml
+    scripts/review.py
+.github/workflows/
+  review.yml       # Reusable PR-review workflow
+  self-review.yml  # This repository calls the reusable workflow
+  ci.yml           # Tests and workflow lint
+```
+
+Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. No other agent tasks are implemented yet.
 
 - Fetches PR metadata, file inventory, and the complete raw diff through GitHub REST.
 - Reviews **same-repository, open PRs only**. Fork PRs skip without invoking a provider, including manual requests.
@@ -10,7 +23,7 @@ A reusable, report-only GitHub PR reviewer using [Pi](https://pi.dev) **1.10.0**
 
 ## Reusable workflow
 
-Create `.github/workflows/pi-review.yml` in the caller repository. The examples use the `v1` release tag. For production, replace `v1` with an audited **40-character commit SHA** from this repository; update that pin deliberately when upgrading.
+Create `.github/workflows/pi-review.yml` in the caller repository. The examples use the `v1.1.0` release tag. For production, replace `v1.1.0` with an audited **40-character commit SHA** from this repository; update that pin deliberately when upgrading.
 
 ### GitHub Copilot
 
@@ -25,7 +38,7 @@ permissions:
 jobs:
   review:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1
+    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1.1.0
     with:
       provider: github-copilot
       model: gpt-4.1
@@ -48,7 +61,7 @@ permissions:
 jobs:
   review:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1
+    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1.1.0
     with:
       provider: openai-compatible
       model: your-model-id
@@ -78,7 +91,7 @@ permissions:
   pull-requests: read
 jobs:
   review:
-    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1
+    uses: bensincs/agentic-actions/.github/workflows/review.yml@v1.1.0
     with:
       pr-number: ${{ inputs.pr-number }}
       provider: openai-compatible
@@ -108,7 +121,7 @@ Do not use `pull_request_target`, `secrets: inherit`, privileged caller tokens, 
 
 Scoped secrets: `copilot-github-token` or `provider-api-key`, depending on provider. GitHub's automatic token is used **only** by the Python REST client, with `contents: read` and `pull-requests: read`. Pi receives only the selected provider credential. No workflow outputs; read the job summary/artifact. Findings do not change the job exit status. Missing credentials, API/provider errors, empty/truncated model output, oversize/incomplete diff, and PR movement fail the job clearly. Fork skips are not reviews.
 
-The composite `action.yml` provides the same inputs plus required `github-token`. Prefer the reusable workflow, which supplies the permissions, event guard, timeout, and dedicated hosted job. Direct composite use requires a trusted clean Linux runner, Python 3, identical permissions/event policy, and a job timeout. Use the action once per job (fixed temporary install/report directories).
+The composite `actions/pr-review/action.yml` provides the same inputs plus required `github-token`. Direct callers use `bensincs/agentic-actions/actions/pr-review@v1.1.0` (prefer an audited full commit SHA). Prefer the reusable workflow, which supplies the permissions, event guard, timeout, and dedicated hosted job. Direct composite use requires a trusted clean Linux runner, Python 3, identical permissions/event policy, and a job timeout. Use the action once per job (fixed temporary install/report directories).
 
 ## Boundaries and limitations
 
@@ -123,9 +136,9 @@ The composite `action.yml` provides the same inputs plus required `github-token`
 
 ## Source resolution and releases
 
-Reusable workflow checkout defaults to the **caller**, and `github.workflow_ref` also identifies the caller. This project does neither. The wrapper uses `bensincs/agentic-actions@<fixed-source-commit>` as a composite action. GitHub downloads that action source; `github.action_path` resolves its bundled Python script. No target repository is checked out at runtime.
+Reusable workflow checkout defaults to the **caller**, and `github.workflow_ref` also identifies the caller. This project does neither. The wrapper uses `bensincs/agentic-actions/actions/pr-review@<fixed-source-commit>` as a composite action. GitHub downloads that action source; `github.action_path` resolves its bundled Python script. No target repository is checked out at runtime.
 
-Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref.
+Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref. The original `v1` tag remains unchanged; `v1.1.0` introduces the `actions/` collection layout.
 
 ## Tests
 

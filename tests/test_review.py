@@ -13,7 +13,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("review", ROOT / "scripts/review.py")
+ACTION = ROOT / "actions/pr-review"
+spec = importlib.util.spec_from_file_location("review", ACTION / "scripts/review.py")
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 DIFF = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n"
@@ -208,8 +209,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_self_review_uses_pinned_workflow_and_scoped_compass_secret(self):
         workflow = (ROOT / ".github/workflows/self-review.yml").read_text()
-        self.assertIn("bensincs/agentic-actions/.github/workflows/review.yml@"
-                      "9e756336e11006e769575418c7dda466263545d2", workflow)
+        self.assertRegex(workflow, r"uses: bensincs/agentic-actions/\.github/workflows/review\.yml@[0-9a-f]{40}")
         for setting in ("provider: openai-compatible", "model: gpt-6-sol",
                         "base-url: https://api.core42.ai/v1", "api: openai-completions",
                         "provider-api-key: ${{ secrets.CORE42_API_KEY }}",
@@ -222,11 +222,12 @@ class ReviewTests(unittest.TestCase):
 
     def test_reusable_source_is_fixed_not_caller_checkout(self):
         workflow = (ROOT / ".github/workflows/review.yml").read_text()
-        self.assertRegex(workflow, r"uses: bensincs/agentic-actions@[0-9a-f]{40}")
+        self.assertRegex(workflow, r"uses: bensincs/agentic-actions/actions/pr-review@[0-9a-f]{40}")
         self.assertNotIn("workflow_ref", workflow)
         self.assertNotIn("checkout", workflow)
         self.assertNotIn("pull_request_target", workflow)
-        action = (ROOT / "action.yml").read_text()
+        self.assertFalse((ROOT / "action.yml").exists())
+        action = (ACTION / "action.yml").read_text()
         self.assertIn("github.action_path", action)
         self.assertNotIn("${{ inputs.", "\n".join(line for line in action.splitlines() if "run:" in line))
         self.assertNotIn("secrets: inherit", workflow)
