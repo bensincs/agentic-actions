@@ -43,7 +43,7 @@ jobs:
     steps:
       - name: Review using pinned reviewer source (not caller source)
         # Publish this core commit before publishing/using the wrapper commit.
-        uses: bensincs/agentic-actions@5683188114d4bb1126a1fae39b8808673fd781ed
+        uses: bensincs/agentic-actions/actions/pr-review@ab73061272d9a6003b32005180ae291fbde2e5d7
         with:
           provider: ${{ inputs.provider }}
           model: ${{ inputs.model }}
