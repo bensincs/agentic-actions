@@ -416,6 +416,19 @@ class ReadmeTests(unittest.TestCase):
                 self.assertEqual(len(own), 1)
                 self.assertEqual(api.prs[1] if existing else api.prs[0], fork)
 
+    def test_repository_role_metadata_is_not_token_scope(self):
+        for metadata in ({}, {'permissions': {'push': False}}, {'permissions': {'push': True}}):
+            api = FakeGitHub()
+            original = api.request
+            def request(path, method='GET', data=None, missing=False):
+                if path == '':
+                    return {'default_branch': 'main', **metadata}
+                return original(path, method, data, missing)
+            api.request = request
+            with self.subTest(metadata=metadata):
+                self.assertIn('No README change', self.run_maintenance(api, text=OLD)[0])
+                self.assertFalse(api.writes)
+
     def test_event_default_ref_and_credentials(self):
         for change in ({'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_REF': 'refs/heads/foreign'},
                        {'GITHUB_API_URL': 'https://evil.test'}, {'MODEL': '--help'},

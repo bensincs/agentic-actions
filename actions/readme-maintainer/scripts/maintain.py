@@ -323,7 +323,8 @@ def maintain(env):
     default = repo["default_branch"]
     require(not (default == BRANCH or default.startswith(BRANCH + "-"))
             and env.get("GITHUB_REF") == "refs/heads/" + default, "Caller must run on trusted default branch")
-    require(repo.get("permissions", {}).get("push") is True, "GitHub token lacks contents write access")
+    # Repository role metadata is not the installation token scope: GITHUB_TOKEN
+    # can have contents:write without permissions.push. Actual writes enforce scope.
     # GitHub exposes PR creation/approval as a combined policy flag. Fail clearly if known blocked.
     policy = api.request("/actions/permissions/workflow", missing=True)
     require(policy is None or policy.get("can_approve_pull_request_reviews") is not False,

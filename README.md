@@ -32,7 +32,7 @@ Each action lives in its own directory under `actions/`. Reusable workflows stay
 
 The second action reads the current default branch and proposes changes to **root `README.md` only**. It uses simple, factual language. It creates or updates at most one open maintainer PR. New maintenance cycles use `agentic-actions/readme-maintainer-<default-commit-SHA>`; an existing open proposal keeps its branch. It never writes the default branch, approves, or merges. No change means no branch or PR updates. Review every proposal; model output can be wrong.
 
-Create this caller on your trusted default branch. The schedule belongs in the caller, not the reusable workflow. The README maintainer is included in `v1.2.0`. Prefer an audited 40-character **wrapper commit SHA**.
+Create this caller on your trusted default branch. The schedule belongs in the caller, not the reusable workflow. Use README maintainer release `v1.2.1` or an audited wrapper commit SHA. Prefer an audited 40-character **wrapper commit SHA**.
 
 ```yaml
 name: Maintain README
@@ -49,7 +49,7 @@ concurrency:
 jobs:
   maintain:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    uses: bensincs/agentic-actions/.github/workflows/maintain-readme.yml@v1.2.0
+    uses: bensincs/agentic-actions/.github/workflows/maintain-readme.yml@v1.2.1
     with:
       provider: openai-compatible
       model: your-model-id
