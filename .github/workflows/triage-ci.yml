@@ -36,6 +36,7 @@ on:
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 jobs:
   triage:
     if: >-
@@ -50,7 +51,7 @@ jobs:
     steps:
       - name: Investigate using pinned trusted library code, never target checkout
         # Preserve this core commit object when integrating/publishing the wrapper.
-        uses: bensincs/agentic-actions/actions/ci-triage@0d5be975cda550433df8def2abf3ceef11929895
+        uses: bensincs/agentic-actions/actions/ci-triage@da7d58da517245b0c8c9531b0502f1e0e268c969
         with:
           provider: ${{ inputs.provider }}
           model: ${{ inputs.model }}
