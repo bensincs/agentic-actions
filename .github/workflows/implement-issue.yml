@@ -1,0 +1,154 @@
+name: Implement a routed issue
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Protected source environment restricted to the default branch
+        type: string
+        default: issue-implementer
+    secrets:
+      app-client-id:
+        required: true
+      app-private-key:
+        required: true
+      provider-key:
+        required: true
+permissions:
+  contents: read
+  issues: read
+concurrency:
+  group: issue-implementer-${{ github.repository_id }}-${{ github.event.issue.number }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      github.event.label.name == 'pi:implement' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    outputs:
+      snapshot-id: ${{ steps.snapshot.outputs.artifact-id }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      # No target token exists until source actor and reviewed routing pass.
+      - name: Select route and verify source maintainer
+        id: route
+        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        with:
+          phase: select
+          source-token: ${{ github.token }}
+          issue-number: ${{ github.event.issue.number }}
+          output-dir: ${{ runner.temp }}/issue-selection
+      - name: Mint single-target read token
+        id: target
+        uses: actions/create-github-app-token@6db7dd62cb69551f7c0195f4ba9973f4da63ff8a # official v3 input contract
+        with:
+          client-id: ${{ secrets.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ steps.route.outputs.owner }}
+          repositories: ${{ steps.route.outputs.repository }}
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Verify target maintainer and capture immutable baseline
+        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        with:
+          phase: prepare
+          source-token: ${{ github.token }}
+          target-token: ${{ steps.target.outputs.token }}
+          input-dir: ${{ runner.temp }}/issue-selection
+          output-dir: ${{ runner.temp }}/issue-snapshot
+      - name: Upload fixed-name assignment and snapshot only
+        id: snapshot
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: issue-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/issue-snapshot/assignment.json
+            ${{ runner.temp }}/issue-snapshot/baseline.json
+          if-no-files-found: error
+          retention-days: 1
+  code:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      proposal-id: ${{ steps.proposal.outputs.artifact-id }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      - name: Download this run's immutable preparation artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.snapshot-id }}
+          path: ${{ runner.temp }}/issue-snapshot
+          merge-multiple: true
+      # No App secret/token is referenced in this job. Provider key stays on the host.
+      - name: Isolated SDK coding and independent fresh verification
+        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        with:
+          phase: code
+          source-token: ${{ github.token }}
+          provider-key: ${{ secrets.provider-key }}
+          input-dir: ${{ runner.temp }}/issue-snapshot
+          output-dir: ${{ runner.temp }}/issue-proposal
+      - name: Upload bounded candidate and inert check results only
+        id: proposal
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: issue-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-proposal/proposal.json
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: [prepare, code]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      - name: Download preparation by its trusted immutable artifact ID
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.snapshot-id }}
+          path: ${{ runner.temp }}/issue-snapshot
+          merge-multiple: true
+      - name: Download proposal by this run's immutable artifact ID
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.code.outputs.proposal-id }}
+          path: ${{ runner.temp }}/issue-proposal
+          merge-multiple: true
+      - name: Re-fetch source actor and current route before minting write credentials
+        id: route
+        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        with:
+          phase: target
+          source-token: ${{ github.token }}
+          input-dir: ${{ runner.temp }}/issue-snapshot
+      - name: Mint new single-target publication token
+        id: target
+        uses: actions/create-github-app-token@6db7dd62cb69551f7c0195f4ba9973f4da63ff8a # official v3 input contract
+        with:
+          client-id: ${{ secrets.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ steps.route.outputs.owner }}
+          repositories: ${{ steps.route.outputs.repository }}
+          permission-contents: write
+          permission-pull-requests: write
+      # No provider key, Docker, checkout of target, or candidate execution here.
+      - name: Revalidate and publish verified App-signed candidate for human review
+        uses: bensincs/agentic-actions/actions/issue-implementer@8233469e56242dbd31fe5f5b25d4741a75aedda9
+        with:
+          phase: publish
+          source-token: ${{ github.token }}
+          target-token: ${{ steps.target.outputs.token }}
+          app-slug: ${{ steps.target.outputs.app-slug }}
+          input-dir: ${{ runner.temp }}/issue-snapshot
+          proposal-dir: ${{ runner.temp }}/issue-proposal
