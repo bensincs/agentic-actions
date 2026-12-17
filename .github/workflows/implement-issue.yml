@@ -42,7 +42,7 @@ jobs:
       # No target token exists until source actor and reviewed routing pass.
       - name: Select route and verify source maintainer
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@9c0ae5651c0ac557a13dfe29219ae72c0d700ed0
+        uses: bensincs/agentic-actions/actions/issue-implementer@db397f30db67558eaa758aef0a16e3fb8b210dbd
         with:
           phase: select
           source-token: ${{ github.token }}
@@ -59,7 +59,7 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
       - name: Verify target maintainer and capture immutable baseline
-        uses: bensincs/agentic-actions/actions/issue-implementer@9c0ae5651c0ac557a13dfe29219ae72c0d700ed0
+        uses: bensincs/agentic-actions/actions/issue-implementer@db397f30db67558eaa758aef0a16e3fb8b210dbd
         with:
           phase: prepare
           source-token: ${{ github.token }}
@@ -94,7 +94,7 @@ jobs:
           merge-multiple: true
       # No App secret/token is referenced in this job. Provider key stays on the host.
       - name: Isolated SDK coding and independent fresh verification
-        uses: bensincs/agentic-actions/actions/issue-implementer@9c0ae5651c0ac557a13dfe29219ae72c0d700ed0
+        uses: bensincs/agentic-actions/actions/issue-implementer@db397f30db67558eaa758aef0a16e3fb8b210dbd
         with:
           phase: code
           source-token: ${{ github.token }}
@@ -133,7 +133,7 @@ jobs:
           merge-multiple: true
       - name: Re-fetch source actor and current route before minting write credentials
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@9c0ae5651c0ac557a13dfe29219ae72c0d700ed0
+        uses: bensincs/agentic-actions/actions/issue-implementer@db397f30db67558eaa758aef0a16e3fb8b210dbd
         with:
           phase: target
           source-token: ${{ github.token }}
@@ -150,7 +150,7 @@ jobs:
           permission-pull-requests: write
       # No provider key, Docker, checkout of target, or candidate execution here.
       - name: Revalidate and publish verified App-signed candidate for human review
-        uses: bensincs/agentic-actions/actions/issue-implementer@9c0ae5651c0ac557a13dfe29219ae72c0d700ed0
+        uses: bensincs/agentic-actions/actions/issue-implementer@db397f30db67558eaa758aef0a16e3fb8b210dbd
         with:
           phase: publish
           source-token: ${{ github.token }}

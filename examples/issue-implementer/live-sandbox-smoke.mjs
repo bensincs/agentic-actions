@@ -67,7 +67,7 @@ try {
   }
   console.log(JSON.stringify(result));
 } catch (error) {
-  const ownedCompletion = /^provider-incomplete-(?:stop|toolUse|length|error|aborted|unknown)-http-(?:0|[1-5][0-9]{2})$/.test(error?.message || '');
+  const ownedCompletion = /^provider-incomplete-(?:stop|toolUse|length|error|aborted|unknown)-http-(?:0|[1-5][0-9]{2})-api-(?:unknown|unsupported_parameter|unsupported_value|invalid_parameter|invalid_request_error|invalid_function_parameters|model_not_found|invalid_api_key|insufficient_quota|rate_limit_exceeded|context_length_exceeded)-param-(?:unknown|temperature|max_tokens|max_completion_tokens|parallel_tool_calls|tool_choice|tools|tools-schema|reasoning_effort|stream|stream_options|messages|model|top_p|store|response_format)$/.test(error?.message || '');
   const reason = (safeErrors.has(error?.message) || ownedCompletion) && error.message !== key ? error.message : 'blocked';
   console.error(`Coding-stage smoke failed (${reason}); no real issue or PR was touched.`);
   process.exitCode = 1;
