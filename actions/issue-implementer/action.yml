@@ -22,8 +22,11 @@ inputs:
   target-token:
     description: Selected-target App token; never supplied to code phase
     default: ''
-  provider-key:
-    description: Host-only provider key; code phase only
+  copilot-provider-key:
+    description: Host-only GitHub Copilot runtime token; code phase only
+    default: ''
+  openai-provider-key:
+    description: Host-only OpenAI-compatible API key; code phase only
     default: ''
   app-slug:
     description: Official token minter app-slug output; publisher only
@@ -53,6 +56,7 @@ runs:
         ISSUE_NUMBER: ${{ inputs.issue-number }}
         SOURCE_TOKEN: ${{ inputs.source-token }}
         TARGET_TOKEN: ${{ inputs.target-token }}
-        PROVIDER_KEY: ${{ inputs.provider-key }}
+        COPILOT_PROVIDER_KEY: ${{ inputs.copilot-provider-key }}
+        OPENAI_PROVIDER_KEY: ${{ inputs.openai-provider-key }}
         APP_SLUG: ${{ inputs.app-slug }}
       run: node "$GITHUB_ACTION_PATH/cli.mjs" "$PHASE"

@@ -55,7 +55,7 @@ export class Sandbox {
 }
 export async function materialize(dir, entries) {
   files(entries); await fs.mkdir(dir, { recursive: false, mode: 0o700 });
-  for (const f of entries) { const p = join(dir, f.path); await fs.mkdir(join(p, '..'), { recursive: true }); await fs.writeFile(p, Buffer.from(f.content, 'base64'), { flag: 'wx', mode: 0o644 }); }
+  for (const f of entries) { const p = join(dir, f.path); await fs.mkdir(join(p, '..'), { recursive: true }); await fs.writeFile(p, Buffer.from(f.content, 'base64'), { flag: 'wx', mode: 0o600 }); await fs.chmod(p, f.mode === '100755' ? 0o755 : 0o644); }
 }
 export const generatedDirs = ['node_modules', 'dist', 'build', 'coverage', '.cache'];
 export async function collect(dir, baseline = []) {
@@ -69,9 +69,9 @@ export async function collect(dir, baseline = []) {
       need(!e.isSymbolicLink(), 'symlink-refused');
       if (!prefix && e.isDirectory() && ignored.includes(e.name)) continue;
       if (e.isDirectory()) { await walk(absolute, p); continue; }
-      const stat = await fs.lstat(absolute); need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o777) === 0o644 && stat.size <= 256000, 'unsupported-workspace-file');
+      const stat = await fs.lstat(absolute); need(stat.isFile() && stat.nlink === 1 && [0o644, 0o755].includes(stat.mode & 0o7777) && stat.size <= 256000, 'unsupported-workspace-file');
       total += stat.size; need(total <= 4_000_000, 'workspace-too-large');
-      const b = await fs.readFile(absolute); out.push({ path: p, mode: '100644', content: b.toString('base64'), hash: hash(b) });
+      const b = await fs.readFile(absolute); out.push({ path: p, mode: (stat.mode & 0o777) === 0o755 ? '100755' : '100644', content: b.toString('base64'), hash: hash(b) });
     }
   }
   await walk(dir); return files(out.sort((a,b) => a.path.localeCompare(b.path)));
@@ -96,7 +96,7 @@ export async function verify(root, baseline, candidate, route, signal) {
   } finally { await box.stop(); }
   // Setup and checks must not alter any publishable file. Build outputs are not candidates.
   const after = new Map((await collect(workspace, candidate)).map(f => [f.path, f]));
-  for (const f of candidate) need(after.get(f.path)?.hash === f.hash, 'verification-mutated-candidate');
+  for (const f of candidate) need(after.get(f.path)?.hash === f.hash && after.get(f.path)?.mode === f.mode, 'verification-mutated-candidate');
   need(before === hash(candidate), 'verification-input-mismatch');
   return results;
 }

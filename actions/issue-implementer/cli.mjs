@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { need, hash, binding, files, changes, apply } from './contracts.mjs';
+import { need, hash, binding, files, changes, apply, credentialPrecheck } from './contracts.mjs';
 import { GitHub, select, targetAssignment, revalidate } from './github.mjs';
 import { materialize, collect, setup, Sandbox, verify, docker } from './sandbox.mjs';
 import { publish, validateProposal } from './publish.mjs';
@@ -35,23 +35,28 @@ async function main() {
     const a = await read(env.INPUT_DIR, 'assignment.json'), base = files(await read(env.INPUT_DIR, 'baseline.json')); current(a);
     const issue = await new GitHub(env.SOURCE_TOKEN).call(`/repos/${a.source}/issues/${a.number}`);
     const task = { title: issue.title, body: issue.body || '' }; need(hash(task) === a.taskHash, 'stale-task');
+    const { providerKey } = await import('./model.mjs');
+    const key = providerKey(a.route.provider, env);
+    const credentials = [key, env.SOURCE_TOKEN, env.COPILOT_PROVIDER_KEY, env.OPENAI_PROVIDER_KEY];
+    // Before materialization, setup, container creation, or any provider prompt.
+    credentialPrecheck([a, task], base, credentials);
     const root = await fs.mkdtemp(join(tmpdir(), 'issue-work-')); const workspace = join(root, 'coding');
     try {
       const pulled = await docker(['pull', a.route.image], { timeout: 120000, max: 64000 }); need(pulled.code === 0, 'image-unavailable');
       await materialize(workspace, base); await setup(workspace, a.route);
       const box = new Sandbox(workspace, a.route);
-      try { await box.start(); const { code } = await import('./model.mjs'); await code(box, task, a.route.provider, env.PROVIDER_KEY); }
+      try { await box.start(); const { code } = await import('./model.mjs'); await code(box, task, a.route.provider, key, { credentials }); }
       finally { await box.stop(); }
       const delta = changes(base, await collect(workspace, base), a.route);
       const candidate = apply(base, delta, a.route);
       // Reject any known host credential present in outbound candidate bytes. Never upload logs.
-      for (const f of candidate) for (const secret of [env.PROVIDER_KEY, env.SOURCE_TOKEN].filter(Boolean)) need(!Buffer.from(f.content, 'base64').includes(Buffer.from(secret)), 'credential-in-candidate');
+      credentialPrecheck([], candidate, credentials);
       const checks = await verify(root, base, candidate, a.route);
       const proposal = { version: 1, binding: a.binding, assignmentHash: hash(a), baselineHash: hash(base), changes: delta, candidateHash: hash(candidate), checks };
       validateProposal(a, base, proposal); await write(env.OUTPUT_DIR, 'proposal.json', proposal);
     } finally { await fs.rm(root, { recursive: true, force: true }); }
   } else if (phase === 'publish') {
-    need(!env.PROVIDER_KEY, 'provider-key-in-publisher');
+    need(!env.PROVIDER_KEY && !env.COPILOT_PROVIDER_KEY && !env.OPENAI_PROVIDER_KEY, 'provider-key-in-publisher');
     const a = await read(env.INPUT_DIR, 'assignment.json'), base = files(await read(env.INPUT_DIR, 'baseline.json')); current(a);
     const p = await read(env.PROPOSAL_DIR, 'proposal.json');
     const result = await publish(new GitHub(env.SOURCE_TOKEN), new GitHub(env.TARGET_TOKEN), a, base, p, env.APP_SLUG);
