@@ -38,6 +38,7 @@ class FakeGitHub:
     def __init__(self, *args):
         self.run = copy.deepcopy(RUN)
         self.paths = []
+        self.permissions = {'actions': 'read', 'contents': 'read', 'pull-requests': 'read'}
         self.prs = []
         self.pr = {'base': {'repo': {'full_name': self.repository}},
                    'head': {'repo': {'full_name': self.repository}}}
@@ -54,6 +55,9 @@ class FakeGitHub:
 
     def get(self, path):
         self.paths.append(path)
+        scope = ('pull-requests' if path.startswith(('/commits/', '/pulls/'))
+                 else 'contents' if path.startswith('/git/') else 'actions')
+        t.require(self.permissions.get(scope) == 'read', 'Synthetic token lacks ' + scope + ': read')
         if path == '/actions/runs/42':
             return copy.deepcopy(self.run)
         if path.startswith('/commits/'):
@@ -72,6 +76,7 @@ class FakeGitHub:
         raise AssertionError(path)
 
     def log(self, job_id):
+        t.require(self.permissions.get('actions') == 'read', 'Synthetic token lacks actions: read')
         t.require(job_id in self.logs, 'Missing synthetic log')
         return self.logs[job_id]
 
@@ -120,6 +125,10 @@ class TriageTests(unittest.TestCase):
             self.assertEqual(len(data['failure_groups'][0]['jobs']), 2)
             self.assertNotIn('synthetic-secret', json.dumps(data))
             self.assertEqual(data['head_sha'], HEAD)
+            self.assertIn(t.SOURCE_PROVENANCE, data['coverage'])
+            self.assertIn(t.SOURCE_PROVENANCE, result)
+            self.assertIn('API-reported head SHA', result)
+            self.assertNotIn('failed source SHA', result)
             self.assertEqual(set(data['source_at_head_sha']), {WORKFLOW, 'package.json', 'scripts/test.py',
                                                              'actions/check/action.yml', 'actions/check/run.py'})
             self.assertIn('/git/commits/' + HEAD, self.api.paths)
@@ -210,6 +219,108 @@ class TriageTests(unittest.TestCase):
         self.assertNotIn('package.json', json.loads(model.call_args.args[0].split('\n', 1)[1])['source_at_head_sha'])
         for path in ('../bad.py', '.env', 'secrets.json', 'keys/private.pem', 'a/token.py', '/etc/secret.py'):
             self.assertFalse(t.safe_source(path))
+
+    def test_noisy_prefix_keeps_terminal_failure_and_referenced_rust_source(self):
+        log = '\n'.join(['error: harmless probe ' + 'x' * 180] * 100
+                        + ['normal output'] * 100
+                        + ['FATAL terminal compiler failure: src/main.rs:123'])
+        text, coverage = t.excerpt(log)
+        self.assertIn('L201: FATAL terminal compiler failure: src/main.rs:123', text)
+        self.assertLessEqual(len(text), 10_000)
+        numbers = [int(line.split(':', 1)[0][1:]) for line in text.splitlines()]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        self.assertIn(f'Selected {len(numbers)} of 201 original log lines ({201 - len(numbers)} omitted)', coverage)
+        self.assertIn('gaps are omitted lines', coverage)
+        self.api.files['src/main.rs'] = 'fn main() { missing(); }\n'
+        self.api.entries = [blob(p, source) for p, source in self.api.files.items()]
+        self.api.logs = dict.fromkeys(self.api.logs, log)
+        groups = t.collect_jobs(self.api, RUN, [])
+        sources, _ = t.collect_source(self.api, RUN, groups, [])
+        self.assertEqual(sources['src/main.rs'], self.api.files['src/main.rs'])
+
+    def test_excerpt_preserves_prior_cause_and_bounded_latest_context(self):
+        log = '\n'.join(['build start', 'error: original dependency cause', 'cause detail']
+                        + ['normal'] * 100 + ['FATAL: final failure'])
+        text, _ = t.excerpt(log)
+        self.assertIn('L2: error: original dependency cause', text)
+        self.assertIn('L3: cause detail', text)
+        self.assertIn('FATAL: final failure', text)
+        text, _ = t.excerpt('\n'.join(['error: old ' + 'x' * 2000] * 100
+                                     + ['FATAL: latest ' + 'y' * 2000] + ['tail ' + 'z' * 2000] * 60))
+        self.assertIn('FATAL: latest', text)
+        self.assertIn('L161: tail', text)
+        self.assertLessEqual(len(text), 10_000)
+        self.assertTrue(all(len(line.split(': ', 1)[1]) <= 1000 for line in text.splitlines()))
+
+    def test_hash_valid_go_and_rust_compiler_references(self):
+        self.api.files.update({'cmd/main.go': 'package main\nfunc main() { missing() }\n',
+                               'src/main.rs': 'fn main() { missing(); }\n'})
+        self.api.entries = [blob(p, text) for p, text in self.api.files.items()]
+        groups = [{'representative_log': 'cmd/main.go:2:15: undefined: missing\nsrc/main.rs:1:13: error[E0425]'}]
+        sources, _ = t.collect_source(self.api, RUN, groups, [])
+        for path in ('cmd/main.go', 'src/main.rs'):
+            self.assertTrue(t.safe_source(path))
+            self.assertEqual(sources[path], self.api.files[path])
+            entry = next(e for e in self.api.entries if e['path'] == path)
+            self.assertIn('/git/blobs/' + entry['sha'], self.api.paths)
+        for path in ('../bad.go', '/bad.rs', 'secrets.go', '.hidden.rs', 'private/main.rs'):
+            self.assertFalse(t.safe_source(path))
+
+    def test_crlf_workflow_and_optional_source_raw_hashes(self):
+        for path in (WORKFLOW, 'scripts/test.py'):
+            self.api.files[path] = self.api.files[path].replace('\n', '\r\n')
+            if not self.api.files[path].endswith('\r\n'):
+                self.api.files[path] += '\r\n'
+        self.api.entries = [blob(p, text) for p, text in self.api.files.items()]
+        sources, _ = t.collect_source(self.api, RUN, [], [])
+        for path in (WORKFLOW, 'scripts/test.py'):
+            self.assertEqual(sources[path], self.api.files[path].replace('\r\n', '\n'))
+        # Sanitization may normalize text, but identity must validate original bytes.
+        # A normalized-text hash must not validate the original CRLF bytes.
+        for path in (WORKFLOW, 'scripts/test.py'):
+            with self.subTest(path=path):
+                entries = copy.deepcopy(self.api.entries)
+                entry = next(e for e in self.api.entries if e['path'] == path)
+                entry['sha'] = blob(path, self.api.files[path].replace('\r\n', '\n'))['sha']
+                with self.assertRaisesRegex(t.Error, 'Source blob identity mismatch'):
+                    t.collect_source(self.api, RUN, [], [])
+                self.api.entries = entries
+
+    def test_actual_binary_controls_still_fail_closed(self):
+        for path in (WORKFLOW, 'scripts/test.py'):
+            for control in ('\x00', '\x01', '\x0b', '\x0c', '\x0e', '\x1f', '\x7f', '\r'):
+                with self.subTest(path=path, control=repr(control)):
+                    self.api = FakeGitHub()
+                    self.api.files[path] += control + 'binary'
+                    self.api.entries = [blob(p, text) for p, text in self.api.files.items()]
+                    with self.assertRaisesRegex(t.Error, 'Binary/control source evidence refused'):
+                        t.collect_source(self.api, RUN, [], [])
+
+    def test_workflow_read_permissions_authorize_pr_checks_and_fail_without_them(self):
+        for path in ('.github/workflows/triage-ci.yml', '.github/workflows/triage-this-ci.yml'):
+            text = (ROOT / path).read_text()
+            block = re.search(r'^permissions:\n((?:  [^\n]+\n)+)', text, re.M)[1]
+            permissions = dict(re.findall(r'^  ([\w-]+): (\w+)$', block, re.M))
+            self.assertEqual(permissions, {'actions': 'read', 'contents': 'read', 'pull-requests': 'read'})
+            self.api = FakeGitHub()
+            self.api.permissions = permissions
+            self.api.prs = [{'number': 7}]
+            _, model = self.invoke()
+            model.assert_called_once()
+            self.assertIn('/commits/' + HEAD + '/pulls?per_page=100&page=1', self.api.paths)
+            self.assertIn('/pulls/7', self.api.paths)
+            del self.api.permissions['pull-requests']
+            with patch.object(t, 'GitHub', return_value=self.api), patch.object(t, 'run_pi') as model:
+                with self.assertRaisesRegex(t.Error, 'Synthetic token lacks pull-requests: read'):
+                    t.investigate(self.env)
+                model.assert_not_called()
+            with self.assertRaisesRegex(t.Error, 'Synthetic token lacks pull-requests: read'):
+                self.api.get('/pulls/7')
+        readme = (ROOT / 'actions/ci-triage/README.md').read_text()
+        action = (ROOT / 'actions/ci-triage/action.yml').read_text()
+        for scope in ('actions: read', 'contents: read', 'pull-requests: read'):
+            self.assertIn(scope, readme)
+            self.assertIn(scope, action)
 
     def test_run_attempt_race_discards_result(self):
         def model(*args):
@@ -325,6 +436,7 @@ class TriageTests(unittest.TestCase):
         for text in (wrapper, caller):
             self.assertIn('actions: read', text)
             self.assertIn('contents: read', text)
+            self.assertIn('pull-requests: read', text)
             self.assertNotIn(': write', text)
             self.assertNotIn('secrets: inherit', text)
             self.assertIn('github.event.repository.default_branch', text)

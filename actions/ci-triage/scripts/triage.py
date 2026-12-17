@@ -34,7 +34,10 @@ code changes by this action, issues or PR comments. Do not copy secrets. Return 
 with headings Diagnosis, Evidence, Uncertainty, Next steps. No HTML or external images."""
 MANIFESTS = {"package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod",
              "Makefile", "setup.cfg", "action.yml", "action.yaml", "Dockerfile"}
-SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".yml", ".yaml", ".toml", ".json"}
+SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".yml", ".yaml", ".toml", ".json", ".go", ".rs"}
+SOURCE_PROVENANCE = ("Source blobs are verified at the API-reported head_sha, not proven to be the tree "
+                     "checked out or executed by failed jobs. PR merge/custom checkouts, external actions "
+                     "and generated code may differ; this is not guaranteed tested source.")
 
 
 def sha(value):
@@ -163,19 +166,32 @@ def trusted_run(api, number, event, env):
 def excerpt(text):
     lines = text.splitlines()
     require(lines and any(line.strip() for line in lines), "Failed job log is empty")
-    selected = set(range(max(0, len(lines) - 60), len(lines)))
-    for index, line in enumerate(lines):
-        if re.search(r"(?i)(error|failed|failure|exception|timed? out|exit code|traceback)", line):
-            selected.update(range(max(0, index - 2), min(len(lines), index + 4)))
-    result = []
+    errors = [index for index, line in enumerate(lines)
+              if re.search(r"(?i)(error|fatal|failed|failure|exception|timed? out|exit code|traceback)", line)]
+
+    def context(index):
+        return [index] + list(range(max(0, index - 2), index)) + list(range(index + 1, min(len(lines), index + 4)))
+
+    # Allocate by usefulness, then render chronologically. Early noise cannot consume the tail budget.
+    priority = context(errors[-1]) if errors else []
+    priority.extend(range(len(lines) - 1, max(-1, len(lines) - 61), -1))
+    for index in reversed(errors[:-1]):
+        priority.extend(context(index))
+    selected = {}
     size = 0
-    for index in sorted(selected):
+    for index in priority:
+        if index in selected:
+            continue
         line = f"L{index + 1}: {lines[index][:1000]}"
-        if size + len(line) > 10_000:
-            break
-        result.append(line)
-        size += len(line)
-    return "\n".join(result), f"Selected at most 10,000 characters; {len(lines)} original log lines; long lines capped at 1,000 characters."
+        cost = len(line) + bool(selected)  # Include newline separators in the budget.
+        if size + cost <= 10_000:
+            selected[index] = line
+            size += cost
+    result = "\n".join(selected[index] for index in sorted(selected))
+    return result, (f"Selected {len(selected)} of {len(lines)} original log lines ({len(lines) - len(selected)} omitted); "
+                    "latest error context and last 60 lines prioritized before earlier error contexts. "
+                    "Selected subset rendered in line-number order; gaps are omitted lines. "
+                    "At most 10,000 characters including separators; long lines capped at 1,000 characters.")
 
 
 def collect_jobs(api, run, credentials):
@@ -219,7 +235,7 @@ def collect_source(api, run, groups, credentials):
     workflow = run["path"].split("@", 1)[0]
     require(workflow.startswith(".github/workflows/") and safe_source(workflow) and workflow in entries,
             "Failed workflow source missing/unsafe at exact failed SHA")
-    sources, notices = {}, []
+    sources, notices = {}, [SOURCE_PROVENANCE]
     source_bytes = 0
 
     def add(path, required=False):
@@ -239,7 +255,7 @@ def collect_source(api, run, groups, credentials):
         except (ValueError, UnicodeError):
             raise Error("Invalid source blob") from None
         require(len(raw) == entry["size"] and hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() == entry["sha"], "Source blob identity mismatch")
-        require(not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text), "Binary/control source evidence refused")
+        require(not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)", text), "Binary/control source evidence refused")
         source_bytes += len(raw)
         sources[path] = redact(text, credentials)
 
@@ -305,7 +321,7 @@ def investigate(env):
     # A rerun can replace run metadata while investigation is in progress.
     current = api.get(f"/actions/runs/{number}")
     require(all(current[k] == run[k] for k in ("id", "head_sha", "run_attempt", "status", "conclusion")), "Run changed during investigation; discard diagnosis")
-    return (f"Run {number}, attempt {run['run_attempt']}, failed source SHA {run['head_sha']}\n"
+    return (f"Run {number}, attempt {run['run_attempt']}, API-reported head SHA {run['head_sha']}\n"
             "Report only. No target code executed, tests run, writes, comments, issues or deployment retries.\n"
             "Grouping is within this run only; no cross-run deduplication. Redaction is best-effort, not a guarantee.\n"
             + "\n".join(notices) + "\n\nModel diagnosis (untrusted):\n" + result)

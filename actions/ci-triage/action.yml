@@ -20,7 +20,7 @@ inputs:
     description: Optional exact workflow name allowed for target runs
     default: ''
   github-token:
-    description: Read-only actions and contents token; never passed to Pi
+    description: 'Requires actions: read, contents: read, pull-requests: read; never passed to Pi'
     required: true
   copilot-github-token:
     description: Dedicated Copilot credential, not the automatic GitHub token
