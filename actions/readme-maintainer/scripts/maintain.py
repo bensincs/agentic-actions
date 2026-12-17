@@ -58,7 +58,7 @@ class GitHub:
 
     def request(self, path, method="GET", data=None, missing=False):
         require(path.startswith("/") or path == "", "Invalid API path")
-        url = self.root + path
+        url = "https://api.github.com/graphql" if path == "/graphql" else self.root + path
         request = urllib.request.Request(url, method=method,
             data=None if data is None else json.dumps(data).encode(), headers={
                 "Authorization": "Bearer " + self.token,
@@ -212,7 +212,8 @@ def validate_output(raw, old, credentials):
 
 def owned_commit(api, commit):
     info = api.request("/commits/" + sha(commit))
-    require(all((info.get(key) or {}).get("login") == BOT for key in ("author", "committer"))
+    require((info.get("author") or {}).get("login") == BOT
+            and (info.get("committer") or {}).get("login") in (BOT, "web-flow")
             and info["commit"]["message"] == MARKER
             and info["commit"].get("verification", {}).get("verified") is True,
             "Branch contains an unsigned, foreign or human commit; refusing publication")
@@ -221,24 +222,33 @@ def owned_commit(api, commit):
 
 
 def state(api, default, snapshot, default_tree):
-    head = api.ref(BRANCH)
-    prs = api.request("/pulls?state=all&head=" + urllib.parse.quote(api.repository.split('/')[0] + ':' + BRANCH, safe="") + "&per_page=100")
-    require(len(prs) < 100, "PR inventory exceeds bound")
-    if not head:
-        require(not any(p["state"] == "open" for p in prs), "Open PR without branch; reconcile manually")
-        return None, None
-    opens = [p for p in prs if p["state"] == "open"]
+    # Inventory all open PRs, not just today's branch. Never create a second proposal.
+    inventory = api.request("/pulls?state=open&per_page=100")
+    require(len(inventory) < 100, "Open PR inventory exceeds bound")
+    opens = [p for p in inventory if p["head"]["ref"] == BRANCH
+             or p["head"]["ref"].startswith(BRANCH + "-")]
     require(len(opens) <= 1, "Multiple maintainer PRs; reconcile manually")
     pr = opens[0] if opens else None
+    branch = pr["head"]["ref"] if pr else BRANCH + "-" + snapshot
+    require(branch != default, "Maintainer branch must not be default")
+    head = api.ref(branch)
+    prs = api.request("/pulls?state=all&head=" + urllib.parse.quote(api.repository.split('/')[0] + ':' + branch, safe="") + "&per_page=100")
+    require(len(prs) < 100, "PR inventory exceeds bound")
+    if not head:
+        require(pr is None, "Open PR without branch; reconcile manually")
+        require(not prs, "Closed maintenance cycle; not reopening automatically")
+        return branch, None, None
+    require(head != snapshot, "Base-only maintainer branch has no ownership proof; manual reconciliation required")
     # PR creation may have failed after branch publication. Verified signed chain is still required.
     if pr:
         require(pr["user"]["login"] == BOT and pr["body"] == MARKER
                 and pr["base"]["ref"] == default and pr["head"]["repo"]["full_name"] == api.repository
                 and pr["head"]["sha"] == head, "Foreign/edited maintainer PR refused")
-    else:
-        require(not prs, "Closed/merged maintainer branch remains; reconcile manually without deleting it automatically")
+    closed_heads = {sha(p["head"]["sha"]) for p in prs if p["state"] == "closed"}
     current = head
     for _ in range(100):
+        # Immutable head identity, not a historical PR's reused branch name.
+        require(current not in closed_heads, "Closed maintenance cycle; not reopening automatically")
         # Walk the whole ahead chain and verify each immutable tree, not PR filenames alone.
         parent = owned_commit(api, current)
         before, after = api.tree(parent), api.tree(current)
@@ -251,7 +261,7 @@ def state(api, default, snapshot, default_tree):
         current = parent
     else:
         raise Error("Maintainer history exceeds 100 commits")
-    return head, pr["number"] if pr else None
+    return branch, head, pr["number"] if pr else None
 
 
 def changed_paths(before, after):
@@ -266,26 +276,34 @@ def check_default(api, default, snapshot):
 def publish(api, default, snapshot, tree, old_state, text):
     check_default(api, default, snapshot)
     require(state(api, default, snapshot, tree) == old_state, "Maintainer branch/PR moved; rerun")
-    head, number = old_state
+    branch, head, number = old_state
     parent = head or snapshot
-    # Preserve the existing branch tree so updates are fast-forward and README-only.
-    blob = api.request("/git/blobs", "POST", {"content": text, "encoding": "utf-8"})
-    parent_tree = sha(api.request("/git/commits/" + parent)["tree"]["sha"])
-    new_tree = api.request("/git/trees", "POST", {"base_tree": parent_tree,
-        "tree": [{"path": "README.md", "mode": "100644", "type": "blob", "sha": sha(blob["sha"])}]})
-    commit = api.request("/git/commits", "POST", {"message": MARKER, "tree": sha(new_tree["sha"]), "parents": [parent]})
-    new_head = sha(commit["sha"])
-    # App-authenticated API commits must be verified as bot-owned before publishing a ref.
+    require(api.ref(branch) == head, "Maintainer ref moved before publication")
+    if head is None:
+        # GraphQL requires an existing ref. If signing fails, this bare base ref is
+        # NOT ownership evidence: the next run rejects it and requires reconciliation.
+        api.request("/git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": parent})
+    # GitHub documents automatic signing for createCommitOnBranch, unlike POST
+    # /git/commits. expectedHeadOid atomically rejects even a competing fast-forward.
+    # https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch
+    try:
+        result = api.request("/graphql", "POST", {
+            "query": "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+            "variables": {"input": {
+                "branch": {"repositoryNameWithOwner": api.repository, "branchName": branch},
+                "expectedHeadOid": parent, "message": {"headline": MARKER},
+                "fileChanges": {"additions": [{"path": "README.md",
+                    "contents": base64.b64encode(text.encode()).decode()}]}}}})
+        require(not result.get("errors"), "GitHub rejected signed commit")
+        new_head = sha(result["data"]["createCommitOnBranch"]["commit"]["oid"])
+    except Exception:
+        raise Error("Uncertain signed commit outcome; no retry. A base-only branch requires manual reconciliation; a signed README-only branch can recover next run.") from None
     require(owned_commit(api, new_head) == parent, "Unexpected generated commit parent")
     require(changed_paths(api.tree(parent), api.tree(new_head)) == {"README.md"}, "Generated mutation is not README-only")
     check_default(api, default, snapshot)
-    require(api.ref(BRANCH) == head, "Maintainer ref moved before publication")
-    if head:
-        api.request("/git/refs/heads/" + urllib.parse.quote(BRANCH, safe=""), "PATCH", {"sha": new_head, "force": False})
-    else:
-        api.request("/git/refs", "POST", {"ref": "refs/heads/" + BRANCH, "sha": new_head})
+    require(state(api, default, snapshot, tree) == (branch, new_head, number), "Maintainer state moved after signed commit")
     if not number:
-        pr = api.request("/pulls", "POST", {"title": "docs: maintain README", "head": BRANCH,
+        pr = api.request("/pulls", "POST", {"title": "docs: maintain README", "head": branch,
                                           "base": default, "body": MARKER})
         number = pr["number"]
     return "README-only maintainer PR #" + str(int(number)) + " ready for human review. No merge or approval performed."
@@ -302,7 +320,8 @@ def maintain(env):
     api = GitHub(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", ""))
     repo = api.request("")
     default = repo["default_branch"]
-    require(default != BRANCH and env.get("GITHUB_REF") == "refs/heads/" + default, "Caller must run on trusted default branch")
+    require(not (default == BRANCH or default.startswith(BRANCH + "-"))
+            and env.get("GITHUB_REF") == "refs/heads/" + default, "Caller must run on trusted default branch")
     require(repo.get("permissions", {}).get("push") is True, "GitHub token lacks contents write access")
     # GitHub exposes PR creation/approval as a combined policy flag. Fail clearly if known blocked.
     policy = api.request("/actions/permissions/workflow", missing=True)
@@ -323,14 +342,14 @@ def maintain(env):
     check_default(api, default, snapshot)
     if text == old:
         return "No README change needed. No branch or PR updates."
-    if previous[0]:
-        existing = api.text(api.tree(previous[0])["README.md"], MAX_README)
+    if previous[1]:
+        existing = api.text(api.tree(previous[1])["README.md"], MAX_README)
         if text == existing:
-            if previous[1] is None:
+            if previous[2] is None:
                 # Recover a confirmed branch-only partial publication, without retrying an uncertain request.
                 check_default(api, default, snapshot)
                 require(state(api, default, snapshot, tree) == previous, "Maintainer state moved")
-                pr = api.request("/pulls", "POST", {"title": "docs: maintain README", "head": BRANCH,
+                pr = api.request("/pulls", "POST", {"title": "docs: maintain README", "head": previous[0],
                                                    "base": default, "body": MARKER})
                 return "Recovered maintainer PR #" + str(int(pr["number"])) + ". Human review required."
             return "Existing maintainer proposal is unchanged. No branch or PR updates."

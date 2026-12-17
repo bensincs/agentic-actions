@@ -41,7 +41,11 @@ class FakeGitHub:
     repository = 'owner/repo'
 
     def __init__(self):
-        self.head = None
+        self.heads = {}
+        self.parents = {}
+        self.next_oid = 100
+        self.race = False
+        self.lose_commit_response = False
         self.default = BASE
         self.prs = []
         self.writes = []
@@ -53,8 +57,20 @@ class FakeGitHub:
         self.texts = {entry(OLD)['sha']: OLD, entry(NEW_TEXT)['sha']: NEW_TEXT,
                       entry('print("fact")\n')['sha']: 'print("fact")\n'}
 
+    @property
+    def branch(self):
+        return m.BRANCH + '-' + self.default
+
+    @property
+    def head(self):
+        return self.heads.get(self.branch)
+
+    @head.setter
+    def head(self, value):
+        self.heads[self.branch] = value
+
     def ref(self, branch):
-        return self.default if branch == 'main' else self.head
+        return self.default if branch == 'main' else self.heads.get(branch)
 
     def tree(self, commit):
         return copy.deepcopy(self.trees[commit])
@@ -71,43 +87,74 @@ class FakeGitHub:
             return {'default_branch': 'main', 'permissions': {'push': True}}
         if path == '/actions/permissions/workflow':
             return {'can_approve_pull_request_reviews': self.policy}
+        if path == '/pulls?state=open&per_page=100':
+            return copy.deepcopy([p for p in self.prs if p['state'] == 'open'])
         if path.startswith('/pulls?'):
-            return copy.deepcopy(self.prs)
+            branch = m.urllib.parse.parse_qs(m.urllib.parse.urlsplit(path).query)['head'][0].split(':', 1)[1]
+            return copy.deepcopy([p for p in self.prs if p['head']['ref'] == branch])
         if path.startswith('/compare/'):
-            return {'status': 'identical'}
+            parent, snapshot = path.removeprefix('/compare/').split('...')
+            current = snapshot
+            while current != parent and current in self.parents:
+                current = self.parents[current]
+            return {'status': 'ahead' if current == parent else 'diverged'}
         if path.startswith('/commits/'):
-            return {'author': {'login': 'human' if self.human else m.BOT}, 'committer': {'login': m.BOT},
+            return {'author': {'login': 'human' if self.human else m.BOT}, 'committer': {'login': 'web-flow'},
                     'commit': {'message': m.MARKER, 'verification': {'verified': self.verified}},
-                    'parents': [{'sha': self.parent if path.endswith(NEW) else BASE}]}
+                    'parents': [{'sha': self.parents.get(path.rsplit('/', 1)[1], BASE)}]}
         if path.startswith('/git/commits/'):
             return {'tree': {'sha': TREE}}
-        if path == '/git/blobs':
-            self.generated = data['content']
-            return {'sha': entry(self.generated)['sha']}
-        if path == '/git/trees':
-            self.tree_data = data
-            return {'sha': TREE}
-        if path == '/git/commits':
-            self.parent = data['parents'][0]
-            self.trees[NEW] = self.tree(self.parent)
-            self.trees[NEW]['README.md'] = entry(self.generated)
-            return {'sha': NEW}
-        if path == '/git/refs' or path.startswith('/git/refs/heads/'):
-            self.head = data['sha']
+        if path == '/graphql':
+            inp = data['variables']['input']
+            # github/docs src/graphql/data/fpt/schema.docs.graphql:
+            # CommittableBranch uses unqualified branchName (not the stale
+            # mutation prose's refName), FileAddition.contents is Base64String.
+            assert set(inp['branch']) == {'repositoryNameWithOwner', 'branchName'}
+            branch = inp['branch']['branchName']
+            if self.race:
+                self.heads[branch] = 'f' * 40
+            if self.heads[branch] != inp['expectedHeadOid']:
+                return {'errors': [{'message': 'expectedHeadOid mismatch'}]}
+            assert set(inp) == {'branch', 'expectedHeadOid', 'message', 'fileChanges'}
+            assert inp['branch']['repositoryNameWithOwner'] == self.repository
+            assert inp['message'] == {'headline': m.MARKER}
+            assert set(inp['fileChanges']) == {'additions'}
+            additions = inp['fileChanges']['additions']
+            assert len(additions) == 1 and additions[0]['path'] == 'README.md'
+            self.generated = base64.b64decode(additions[0]['contents'], validate=True).decode()
+            self.parent = inp['expectedHeadOid']
+            oid = NEW if self.next_oid == 100 else f'{self.next_oid:040x}'
+            self.next_oid += 1
+            self.parents[oid] = self.parent
+            self.trees[oid] = self.tree(self.parent)
+            self.trees[oid]['README.md'] = entry(self.generated)
+            self.texts[entry(self.generated)['sha']] = self.generated
+            self.heads[branch] = oid
+            for pr in self.prs:
+                if pr['state'] == 'open' and pr['head']['ref'] == branch:
+                    pr['head']['sha'] = oid
+            if self.lose_commit_response:
+                raise m.Error('Uncertain write; response lost after successful commit')
+            return {'data': {'createCommitOnBranch': {'commit': {'oid': oid}}}}
+        if path == '/git/refs':
+            branch = data['ref'].removeprefix('refs/heads/')
+            assert branch not in self.heads
+            self.heads[branch] = data['sha']
             return {}
         if path == '/pulls':
-            pr = {'number': 7, 'state': 'open', 'user': {'login': m.BOT}, 'body': m.MARKER,
-                  'base': {'ref': 'main'}, 'head': {'sha': self.head, 'repo': {'full_name': self.repository}}}
+            pr = {'number': 7 + len(self.prs), 'state': 'open', 'user': {'login': m.BOT}, 'body': m.MARKER,
+                  'base': {'ref': 'main'}, 'head': {'ref': data['head'], 'sha': self.ref(data['head']), 'repo': {'full_name': self.repository}}}
             self.prs.append(pr)
             return pr
         raise AssertionError((path, method, data))
 
     def pending(self):
         self.head = HEAD
+        self.parents[HEAD] = BASE
         self.trees[HEAD] = self.tree(BASE)
         self.trees[HEAD]['README.md'] = entry(NEW_TEXT)
         self.prs = [{'number': 7, 'state': 'open', 'user': {'login': m.BOT}, 'body': m.MARKER,
-                     'base': {'ref': 'main'}, 'head': {'sha': HEAD, 'repo': {'full_name': self.repository}}}]
+                     'base': {'ref': 'main'}, 'head': {'ref': self.branch, 'sha': HEAD, 'repo': {'full_name': self.repository}}}]
 
 
 class ReadmeTests(unittest.TestCase):
@@ -132,7 +179,7 @@ class ReadmeTests(unittest.TestCase):
             self.assertIn('#7', result)
             self.assertEqual(len(api.prs), 1)
             self.assertEqual(m.changed_paths(api.tree(BASE), api.tree(NEW)), {'README.md'})
-            self.assertEqual(api.tree_data['tree'][0]['path'], 'README.md')
+            self.assertEqual([p for p, _, _ in api.writes], ['/git/refs', '/graphql', '/pulls'])
             self.assertNotIn('mock-rest-credential', pi.call_args.args)
             self.assertEqual(pi.call_args.args[1], provider)
         api = FakeGitHub()
@@ -140,8 +187,8 @@ class ReadmeTests(unittest.TestCase):
         result, _ = self.run_maintenance(api, NEW_TEXT + 'Another fact.\n')
         self.assertIn('#7', result)
         self.assertFalse(any(path == '/pulls' for path, _, _ in api.writes))
-        update = [d for p, verb, d in api.writes if verb == 'PATCH'][0]
-        self.assertIs(update['force'], False)
+        update = [d for p, _, d in api.writes if p == '/graphql'][0]
+        self.assertEqual(update['variables']['input']['expectedHeadOid'], HEAD)
         self.assertEqual(api.parent, HEAD)
 
     def test_no_change_never_writes_including_existing_proposal(self):
@@ -199,7 +246,7 @@ class ReadmeTests(unittest.TestCase):
             self.assertFalse(api.writes)
 
     def test_partial_and_uncertain_writes_no_retry_and_recovery(self):
-        for path in ('/git/blobs', '/git/commits', '/git/refs', '/pulls'):
+        for path in ('/graphql', '/git/refs', '/pulls'):
             api = FakeGitHub()
             api.fail = path
             with self.subTest(path=path), self.assertRaisesRegex(m.Error, 'Uncertain'):
@@ -211,6 +258,149 @@ class ReadmeTests(unittest.TestCase):
         result, _ = self.run_maintenance(api)
         self.assertIn('Recovered', result)
         self.assertEqual([p for p, _, _ in api.writes], ['/pulls'])
+
+    def test_retained_branch_second_lifecycle_merge_and_squash_with_recovery(self):
+        for merge in ('merge', 'squash'):
+            with self.subTest(merge=merge):
+                api = FakeGitHub()
+                self.run_maintenance(api)
+                retained_branch, retained_head = api.branch, api.head
+                api.prs[0]['state'] = 'closed'
+                api.prs[0]['merged_at'] = '2026-01-01T00:00:00Z'
+                merged = 'e' * 40
+                api.trees[merged] = api.tree(retained_head)
+                if merge == 'merge':
+                    api.parents[merged] = retained_head
+                else:
+                    api.parents[merged] = BASE  # squash excludes the old bot commit
+                # Human changes both README and source after merging. New cycle
+                # must use these, not stale retained branch content.
+                api.default = 'f' * 40
+                api.parents[api.default] = merged
+                api.trees[api.default] = api.tree(merged)
+                human_readme = NEW_TEXT + 'Human default edit.\n'
+                api.trees[api.default]['README.md'] = entry(human_readme)
+                api.texts[entry(human_readme)['sha']] = human_readme
+                source = 'print("new human fact")\n'
+                api.trees[api.default]['src/main.py'] = entry(source)
+                api.texts[entry(source)['sha']] = source
+                proposed = human_readme + 'Next cycle fact.\n'
+                api.fail = '/pulls'
+                with self.assertRaisesRegex(m.Error, 'Uncertain'):
+                    self.run_maintenance(api, proposed)
+                self.assertEqual(api.heads[retained_branch], retained_head)
+                self.assertEqual(api.tree(api.head)['src/main.py'], entry(source))
+                self.assertEqual(api.parent, api.default)
+                api.fail = None
+                writes = len(api.writes)
+                result, pi = self.run_maintenance(api, proposed)
+                self.assertIn('Recovered', result)
+                self.assertIn(source, json.loads(pi.call_args.args[0].split('\n', 1)[1])['files'][0]['text'])
+                self.assertEqual([p for p, _, _ in api.writes[writes:]], ['/pulls'])
+                self.assertEqual(sum(p['state'] == 'open' for p in api.prs), 1)
+                writes = len(api.writes)
+                self.run_maintenance(api, proposed)
+                self.assertEqual(len(api.writes), writes)
+                self.run_maintenance(api, proposed + 'Updated proposal.\n')
+                self.assertEqual(sum(p['state'] == 'open' for p in api.prs), 1)
+                self.assertEqual(api.heads[retained_branch], retained_head)
+
+    def test_historical_closed_head_is_not_current_partial_publication(self):
+        # Independent review reproduction: old closed PR, fresh signed head on
+        # the same name, PR creation fails, next run must recover, not blanket reject.
+        api = FakeGitHub()
+        api.pending()
+        api.prs[0]['state'] = 'closed'
+        api.heads.clear()
+        # Publish fresh signed README chain independently of the old head identity.
+        api.head = NEW
+        api.parents[NEW] = BASE
+        api.trees[NEW] = api.tree(BASE)
+        api.trees[NEW]['README.md'] = entry(NEW_TEXT)
+        api.fail = '/pulls'
+        with self.assertRaisesRegex(m.Error, 'Uncertain'):
+            self.run_maintenance(api)
+        api.fail = None
+        result, _ = self.run_maintenance(api)
+        self.assertIn('Recovered', result)
+        self.assertEqual([p for p, _, _ in api.writes], ['/pulls', '/pulls'])
+
+    def test_signing_failure_base_only_branch_never_adopted_and_atomic_head_race(self):
+        api = FakeGitHub()
+        api.fail = '/graphql'
+        with self.assertRaisesRegex(m.Error, 'manual reconciliation'):
+            self.run_maintenance(api)
+        api.fail = None
+        writes = len(api.writes)
+        with self.assertRaisesRegex(m.Error, 'Base-only'):
+            self.run_maintenance(api)
+        self.assertEqual(len(api.writes), writes)
+        # GraphQL must reject a head race even when the new head is a descendant.
+        api = FakeGitHub()
+        api.pending()
+        api.race = True
+        with self.assertRaisesRegex(m.Error, 'Uncertain'):
+            self.run_maintenance(api, NEW_TEXT + 'Updated.\n')
+        self.assertEqual(api.head, 'f' * 40)
+        self.assertEqual([p for p, _, _ in api.writes], ['/graphql'])
+
+    def test_signed_commit_success_with_lost_response_recovers_next_run(self):
+        api = FakeGitHub()
+        api.lose_commit_response = True
+        with self.assertRaisesRegex(m.Error, 'Uncertain'):
+            self.run_maintenance(api)
+        self.assertEqual(api.head, NEW)
+        self.assertEqual([p for p, _, _ in api.writes], ['/git/refs', '/graphql'])
+        api.lose_commit_response = False
+        writes = len(api.writes)
+        result, _ = self.run_maintenance(api)
+        self.assertIn('Recovered', result)
+        self.assertEqual([p for p, _, _ in api.writes[writes:]], ['/pulls'])
+
+    def test_open_old_cycle_reused_and_closed_cycle_not_reopened(self):
+        api = FakeGitHub()
+        api.pending()
+        original = api.branch
+        api.default = 'e' * 40
+        api.parents[api.default] = BASE
+        api.trees[api.default] = api.tree(BASE)
+        self.run_maintenance(api, NEW_TEXT + 'New source facts.\n')
+        self.assertEqual(list(api.heads), [original])
+        self.assertEqual(sum(p['state'] == 'open' for p in api.prs), 1)
+        api = FakeGitHub()
+        api.pending()
+        api.prs[0]['state'] = 'closed'
+        for deleted in (False, True):
+            if deleted:
+                api.heads.clear()
+            with self.assertRaisesRegex(m.Error, 'Closed maintenance cycle'):
+                self.run_maintenance(api)
+            self.assertFalse(api.writes)
+
+    def test_retained_legacy_fixed_branch_does_not_conflict_with_cycle_ref(self):
+        api = FakeGitHub()
+        api.heads[m.BRANCH] = HEAD  # legacy name is a file, cannot have /SHA children
+        self.run_maintenance(api)
+        self.assertEqual(api.heads[m.BRANCH], HEAD)
+        self.assertEqual(len(api.heads), 2)
+        self.assertFalse(any(a.startswith(b + '/') for a in api.heads for b in api.heads if a != b))
+
+    def test_inventory_bounds_multiple_and_foreign_branches(self):
+        for change in ('multiple', 'bound', 'foreign', 'base-only'):
+            api = FakeGitHub()
+            api.pending()
+            if change == 'multiple':
+                api.prs.append(copy.deepcopy(api.prs[0]))
+            elif change == 'bound':
+                api.prs *= 100
+            elif change == 'foreign':
+                api.prs[0]['head']['repo']['full_name'] = 'foreign/repo'
+            else:
+                api.prs = []
+                api.head = BASE
+            with self.subTest(change=change), self.assertRaises(m.Error):
+                self.run_maintenance(api)
+            self.assertFalse(api.writes)
 
     def test_event_default_ref_and_credentials(self):
         for change in ({'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_REF': 'refs/heads/foreign'},
@@ -315,6 +505,25 @@ class ReadmeTests(unittest.TestCase):
         with patch.object(api.opener, 'open', side_effect=OSError('private diagnostics mock-rest')), self.assertRaisesRegex(m.Error, 'uncertain'):
             api.request('/git/refs', 'POST', {})
 
+    def test_graphql_transport_endpoint_and_authenticated_json_contract(self):
+        api = m.GitHub('owner/repo', 'mock-rest')
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.geturl.return_value = 'https://api.github.com/graphql'
+        response.headers = {}
+        response.read.return_value = b'{"errors":[{"message":"expectedHeadOid mismatch"}]}'
+        payload = {'query': 'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }',
+                   'variables': {'input': {'expectedHeadOid': HEAD}}}
+        with patch.object(api.opener, 'open', return_value=response) as send:
+            result = api.request('/graphql', 'POST', payload)
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, 'https://api.github.com/graphql')
+        self.assertEqual(request.method, 'POST')
+        self.assertEqual(json.loads(request.data), payload)
+        self.assertEqual(request.get_header('Authorization'), 'Bearer mock-rest')
+        self.assertIn('errors', result)  # HTTP 200 does NOT mean mutation success.
+
     def test_known_credential_in_evidence_never_reaches_pi(self):
         api = FakeGitHub()
         text = 'accidentally committed mock-endpoint-credential'
@@ -326,29 +535,39 @@ class ReadmeTests(unittest.TestCase):
             pi.assert_not_called()
         self.assertFalse(api.writes)
 
-    def test_branch_race_and_unsigned_generated_commit_fail_before_ref_write(self):
+    def test_branch_race_and_unsigned_generated_commit_fail_before_pr_write(self):
         api = FakeGitHub()
-        with patch.object(m, 'state', return_value=(HEAD, None)):
+        with patch.object(m, 'state', return_value=(api.branch, HEAD, None)):
             with self.assertRaisesRegex(m.Error, 'moved'):
-                m.publish(api, 'main', BASE, api.tree(BASE), (None, None), NEW_TEXT)
+                m.publish(api, 'main', BASE, api.tree(BASE), (api.branch, None, None), NEW_TEXT)
         self.assertFalse(api.writes)
         api = FakeGitHub()
         api.verified = False
         with self.assertRaisesRegex(m.Error, 'unsigned'):
             self.run_maintenance(api)
-        self.assertFalse(any('/refs' in path or path == '/pulls' for path, _, _ in api.writes))
+        self.assertFalse(any(path == '/pulls' for path, _, _ in api.writes))
+        self.assertEqual([p for p, _, _ in api.writes], ['/git/refs', '/graphql'])
 
     def test_committed_bundle_pins_resolve_without_caller_checkout(self):
         wrapper = (ROOT / '.github/workflows/maintain-readme.yml').read_text()
         core = re.search(r'actions/readme-maintainer@([0-9a-f]{40})', wrapper).group(1)
         caller = (ROOT / '.github/workflows/maintain-this-readme.yml').read_text()
         wrapper_pin = re.search(r'maintain-readme.yml@([0-9a-f]{40})', caller).group(1)
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertRegex(ci, r'with:\n\s+fetch-depth: 0\n\s+persist-credentials: false')
         with tempfile.TemporaryDirectory() as unrelated:
+            checkout = Path(unrelated) / 'checkout'
+            subprocess.check_call(['git', 'clone', '--quiet', '--depth=1', '--no-tags', ROOT.as_uri(), str(checkout)])
+            missing = subprocess.run(['git', '-C', str(checkout), 'cat-file', '-e', core], capture_output=True)
+            self.assertNotEqual(missing.returncode, 0, 'Fixture must reproduce default shallow CI failure')
+            # actions/checkout fetch-depth:0 fetches full history. Start shallow to
+            # prove it is necessary, then reproduce that clean checkout contract.
+            subprocess.check_call(['git', '-C', str(checkout), 'fetch', '--quiet', '--unshallow'])
             for path in ('actions/readme-maintainer/action.yml',
                          'actions/readme-maintainer/scripts/maintain.py', 'actions/pr-review/scripts/review.py'):
-                source = subprocess.check_output(['git', '-C', str(ROOT), 'show', core + ':' + path], cwd=unrelated, text=True)
+                source = subprocess.check_output(['git', '-C', str(checkout), 'show', core + ':' + path], cwd=unrelated, text=True)
                 self.assertTrue(source)
-            pinned_wrapper = subprocess.check_output(['git', '-C', str(ROOT), 'show',
+            pinned_wrapper = subprocess.check_output(['git', '-C', str(checkout), 'show',
                 wrapper_pin + ':.github/workflows/maintain-readme.yml'], cwd=unrelated, text=True)
             self.assertIn('@' + core, pinned_wrapper)
 
