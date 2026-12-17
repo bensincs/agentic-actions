@@ -2,14 +2,16 @@ name: Implement a routed issue
 on:
   workflow_call:
     inputs:
+      app-client-id:
+        description: Nonsecret App client ID from the source repository variable
+        type: string
+        required: true
       environment:
         description: Protected source environment restricted to the default branch
         type: string
         default: issue-implementer
     secrets:
-      app-client-id:
-        required: true
-      app-private-key:
+      ISSUE_APP_PRIVATE_KEY:
         required: true
       copilot-provider-key:
         required: false
@@ -39,7 +41,7 @@ jobs:
       # No target token exists until source actor and reviewed routing pass.
       - name: Select route and verify source maintainer
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
+        uses: bensincs/agentic-actions/actions/issue-implementer@851da84991ac2ea815ed554a2ca2f7512e9f01d8
         with:
           phase: select
           source-token: ${{ github.token }}
@@ -49,14 +51,14 @@ jobs:
         id: target
         uses: actions/create-github-app-token@6db7dd62cb69551f7c0195f4ba9973f4da63ff8a # official v3 input contract
         with:
-          client-id: ${{ secrets.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}
           owner: ${{ steps.route.outputs.owner }}
           repositories: ${{ steps.route.outputs.repository }}
           permission-contents: read
           permission-pull-requests: read
       - name: Verify target maintainer and capture immutable baseline
-        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
+        uses: bensincs/agentic-actions/actions/issue-implementer@851da84991ac2ea815ed554a2ca2f7512e9f01d8
         with:
           phase: prepare
           source-token: ${{ github.token }}
@@ -91,7 +93,7 @@ jobs:
           merge-multiple: true
       # No App secret/token is referenced in this job. Provider key stays on the host.
       - name: Isolated SDK coding and independent fresh verification
-        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
+        uses: bensincs/agentic-actions/actions/issue-implementer@851da84991ac2ea815ed554a2ca2f7512e9f01d8
         with:
           phase: code
           source-token: ${{ github.token }}
@@ -130,7 +132,7 @@ jobs:
           merge-multiple: true
       - name: Re-fetch source actor and current route before minting write credentials
         id: route
-        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
+        uses: bensincs/agentic-actions/actions/issue-implementer@851da84991ac2ea815ed554a2ca2f7512e9f01d8
         with:
           phase: target
           source-token: ${{ github.token }}
@@ -139,15 +141,15 @@ jobs:
         id: target
         uses: actions/create-github-app-token@6db7dd62cb69551f7c0195f4ba9973f4da63ff8a # official v3 input contract
         with:
-          client-id: ${{ secrets.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}
           owner: ${{ steps.route.outputs.owner }}
           repositories: ${{ steps.route.outputs.repository }}
           permission-contents: write
           permission-pull-requests: write
       # No provider key, Docker, checkout of target, or candidate execution here.
       - name: Revalidate and publish verified App-signed candidate for human review
-        uses: bensincs/agentic-actions/actions/issue-implementer@4ecc8e9b90e69985275ced43738539dc5b0a577f
+        uses: bensincs/agentic-actions/actions/issue-implementer@851da84991ac2ea815ed554a2ca2f7512e9f01d8
         with:
           phase: publish
           source-token: ${{ github.token }}

@@ -35,7 +35,8 @@ class IssueWorkflowTests(unittest.TestCase):
         for job in [prepare, publisher]:
             self.assertIn('owner: ${{ steps.route.outputs.owner }}', job)
             self.assertIn('repositories: ${{ steps.route.outputs.repository }}', job)
-        self.assertNotIn('app-private-key', code)
+        self.assertNotIn('ISSUE_APP_PRIVATE_KEY', code)
+        self.assertNotIn('environment:', code)
         self.assertNotIn('target-token:', code)
         self.assertNotIn('create-github-app-token', code)
         self.assertIn('copilot-provider-key: ${{ secrets.copilot-provider-key }}', code)
@@ -48,6 +49,42 @@ class IssueWorkflowTests(unittest.TestCase):
         self.assertIn('artifact-ids: ${{ needs.code.outputs.proposal-id }}', publisher)
         self.assertNotIn('actions/checkout', text)
         self.assertNotIn('contents: write', text.split('jobs:', 1)[0])
+
+    def test_environment_only_same_name_key_handoff_and_nonsecret_client_input(self):
+        text = (ROOT / '.github/workflows/implement-issue.yml').read_text()
+        header, jobs = text.split('\njobs:', 1)
+        inputs, secrets = header.split('    secrets:', 1)
+        self.assertRegex(inputs, r'app-client-id:\n        description: [^\n]+\n        type: string\n        required: true')
+        self.assertIn('      ISSUE_APP_PRIVATE_KEY:\n        required: true', secrets)
+        self.assertNotIn('app-client-id', secrets)
+        self.assertNotIn('app-private-key', text)
+        prepare, rest = jobs.split('\n  code:', 1)
+        code, publisher = rest.split('\n  publish:', 1)
+        for job in [prepare, publisher]:
+            self.assertIn('environment: ${{ inputs.environment }}', job)
+            self.assertIn('client-id: ${{ inputs.app-client-id }}', job)
+            self.assertIn('private-key: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}', job)
+        self.assertNotIn('environment:', code)
+        self.assertNotIn('ISSUE_APP_PRIVATE_KEY', code)
+        self.assertNotIn('app-client-id', code)
+        doc = (ROOT / 'actions/issue-implementer/README.md').read_text()
+        self.assertIn('app-client-id: ${{ vars.ISSUE_APP_CLIENT_ID }}', doc)
+        self.assertIn('ISSUE_APP_PRIVATE_KEY: ${{ secrets.ISSUE_APP_PRIVATE_KEY }}', doc)
+        self.assertNotIn('secrets.ISSUE_APP_CLIENT_ID', doc)
+        self.assertNotIn('app-private-key:', doc)
+        self.assertIn('Never create a repository/organization secret fallback', doc)
+        self.assertIn('protected default branch', doc)
+        self.assertIn('not** that it is nonempty', doc)
+        self.assertIn('exists only in the Environment', doc)
+
+    def test_target_ci_is_an_explicit_activation_prerequisite(self):
+        doc = (ROOT / 'actions/issue-implementer/README.md').read_text()
+        for warning in ['draft PRs can trigger other target-repository workflows before human review',
+                        'Draft status is not approval or a security barrier',
+                        'workflow-recursion suppression', 'Before opting in',
+                        'production secrets, writable credentials or deployment capabilities',
+                        'pull_request_target', 'human approval boundary']:
+            self.assertIn(warning, doc)
 
     def test_required_docker_evidence_and_no_lifecycle_hooks(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
