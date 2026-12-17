@@ -8,6 +8,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -312,6 +314,43 @@ class ReadmeTests(unittest.TestCase):
             api.request('')
         with patch.object(api.opener, 'open', side_effect=OSError('private diagnostics mock-rest')), self.assertRaisesRegex(m.Error, 'uncertain'):
             api.request('/git/refs', 'POST', {})
+
+    def test_known_credential_in_evidence_never_reaches_pi(self):
+        api = FakeGitHub()
+        text = 'accidentally committed mock-endpoint-credential'
+        api.trees[BASE]['src/main.py'] = entry(text)
+        api.texts[entry(text)['sha']] = text
+        with patch.object(m, 'GitHub', return_value=api), patch.object(m, 'run_pi') as pi:
+            with self.assertRaisesRegex(m.Error, 'Known credential in evidence'):
+                m.maintain(self.env())
+            pi.assert_not_called()
+        self.assertFalse(api.writes)
+
+    def test_branch_race_and_unsigned_generated_commit_fail_before_ref_write(self):
+        api = FakeGitHub()
+        with patch.object(m, 'state', return_value=(HEAD, None)):
+            with self.assertRaisesRegex(m.Error, 'moved'):
+                m.publish(api, 'main', BASE, api.tree(BASE), (None, None), NEW_TEXT)
+        self.assertFalse(api.writes)
+        api = FakeGitHub()
+        api.verified = False
+        with self.assertRaisesRegex(m.Error, 'unsigned'):
+            self.run_maintenance(api)
+        self.assertFalse(any('/refs' in path or path == '/pulls' for path, _, _ in api.writes))
+
+    def test_committed_bundle_pins_resolve_without_caller_checkout(self):
+        wrapper = (ROOT / '.github/workflows/maintain-readme.yml').read_text()
+        core = re.search(r'actions/readme-maintainer@([0-9a-f]{40})', wrapper).group(1)
+        caller = (ROOT / '.github/workflows/maintain-this-readme.yml').read_text()
+        wrapper_pin = re.search(r'maintain-readme.yml@([0-9a-f]{40})', caller).group(1)
+        with tempfile.TemporaryDirectory() as unrelated:
+            for path in ('actions/readme-maintainer/action.yml',
+                         'actions/readme-maintainer/scripts/maintain.py', 'actions/pr-review/scripts/review.py'):
+                source = subprocess.check_output(['git', '-C', str(ROOT), 'show', core + ':' + path], cwd=unrelated, text=True)
+                self.assertTrue(source)
+            pinned_wrapper = subprocess.check_output(['git', '-C', str(ROOT), 'show',
+                wrapper_pin + ':.github/workflows/maintain-readme.yml'], cwd=unrelated, text=True)
+            self.assertIn('@' + core, pinned_wrapper)
 
     def test_workflows_schedule_permissions_pins_and_source_resolution(self):
         wrapper = (ROOT / '.github/workflows/maintain-readme.yml').read_text()

@@ -20,6 +20,8 @@ actions/
 
 Each action lives in its own directory under `actions/`. Reusable workflows stay in `.github/workflows/` as GitHub requires. The reviewer and maintainer have separate prompts and permissions.
 
+## PR reviewer
+
 - Fetches PR metadata, file inventory, and the complete raw diff through GitHub REST.
 - Reviews **same-repository, open PRs only**. Fork PRs skip without invoking a provider, including manual requests.
 - No target checkout, target code execution, tools, PR comments, review submission, or repository writes.
