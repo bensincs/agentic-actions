@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+      - name: Install pinned Pi (no credentials)
+        run: npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+      - name: Unit, mock CLI, and real Pi loopback tests
+        env:
+          PI_TEST_EXECUTABLE: ${{ runner.temp }}/pi/node_modules/.bin/pi
+        run: python3 -m unittest discover -s tests -v
+      - name: Install pinned actionlint
+        run: GOBIN="$RUNNER_TEMP/tools" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Validate workflows
+        run: '"$RUNNER_TEMP/tools/actionlint" -color'

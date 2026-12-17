@@ -1,0 +1,63 @@
+name: Pi diff-only PR reviewer
+description: Read-only, tool-free review of bounded same-repository PR diffs
+inputs:
+  provider:
+    description: github-copilot or openai-compatible
+    required: true
+  model:
+    description: Exact Pi model ID (Copilot catalog) or endpoint model ID
+    required: true
+  base-url:
+    description: Trusted HTTPS OpenAI-compatible API base URL
+    default: ''
+  api:
+    description: openai-completions (Chat Completions) or openai-responses
+    default: openai-completions
+  pr-number:
+    description: Required for workflow_dispatch; ignored for pull_request
+    default: ''
+  github-token:
+    description: Read-only GitHub token; never passed to Pi
+    required: true
+  copilot-github-token:
+    description: Dedicated Copilot credential, NOT the automatic GitHub token
+    default: ''
+  provider-api-key:
+    description: OpenAI-compatible endpoint key
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '22.19.0'
+    - name: Install pinned Pi CLI
+      shell: bash
+      env:
+        PI_INSTALL: ${{ runner.temp }}/agentic-pi-cli
+      run: npm install --prefix "$PI_INSTALL" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+    - name: Review untrusted diff without tools
+      shell: bash
+      env:
+        ACTION_SOURCE: ${{ github.action_path }}
+        PI_INSTALL: ${{ runner.temp }}/agentic-pi-cli
+        REPORT_DIR: ${{ runner.temp }}/agentic-review-report
+        PROVIDER: ${{ inputs.provider }}
+        MODEL: ${{ inputs.model }}
+        BASE_URL: ${{ inputs.base-url }}
+        API: ${{ inputs.api }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        COPILOT_GITHUB_TOKEN: ${{ inputs.copilot-github-token }}
+        PROVIDER_API_KEY: ${{ inputs.provider-api-key }}
+      run: |
+        export PATH="$PI_INSTALL/node_modules/.bin:$PATH"
+        python3 "$ACTION_SOURCE/scripts/review.py"
+    - name: Upload sanitized report
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: pi-pr-review-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/agentic-review-report/review.md
+        if-no-files-found: warn
+        retention-days: 7
