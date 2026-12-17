@@ -26,7 +26,7 @@ Each action lives in its own directory under `actions/`. Reusable workflows stay
 - Reviews **same-repository, open PRs only**. Fork PRs skip without invoking a provider, including manual requests.
 - No target checkout, target code execution, tools, PR comments, review submission, or repository writes.
 - Produces a sanitized job summary and a `review.md` artifact (7-day retention).
-- A successful job means a review was generated, **not** that the PR is safe or has no findings. Do not use this as a required approval/security gate.
+- A successful manual fork request can be a skip, not a review. A generated review does **not** mean the PR is safe or has no findings. Do not use this as a required approval/security gate.
 
 ## README maintainer
 
