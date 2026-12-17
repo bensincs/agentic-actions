@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, symlink, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hash, files, routeConfig, changes, apply, pathName, repo, credentialPrecheck } from '../contracts.mjs';
+import { hash, files, routeConfig, changes, apply, pathName, repo, credentialPrecheck, binding } from '../contracts.mjs';
 import { collect, materialize } from '../sandbox.mjs';
 import { validateProposal, identity, publish } from '../publish.mjs';
 import { GitHub, select, revalidate, targetAssignment, artifactPolicy } from '../github.mjs';
 
 process.env.GITHUB_REPOSITORY = 'example/issue-hub'; process.env.GITHUB_REPOSITORY_ID = '101';
 process.env.GITHUB_ACTOR = 'maintainer'; process.env.GITHUB_ACTOR_ID = '303';
+process.env.GITHUB_TRIGGERING_ACTOR = 'maintainer';
+process.env.GITHUB_RUN_ID = '1'; process.env.GITHUB_RUN_ATTEMPT = '1';
 export const route = { source_id: 101, target_id: 202, source: 'example/issue-hub', label: 'target:service', target: 'example/service', branch: 'main',
   image: `node@sha256:${'a'.repeat(64)}`, allow: ['src/', 'test/'], setup: [], checks: ['node --test'], network: 'none',
   provider: { kind: 'openai-compatible', api: 'openai-completions', model: 'synthetic', baseUrl: 'https://provider.example/v1' } };
@@ -52,7 +54,7 @@ function apiFixture() {
   return {state,source,target,calls};
 }
 async function publicationFixture(mode) {
-  const f=apiFixture(), a={...await targetAssignment(f.target,await selection(f.source)),binding:{run:'1',attempt:'1'}};
+  const f=apiFixture(), a={...await targetAssignment(f.target,await selection(f.source)),binding:binding()};
   const assets=[file('logo.bin',Buffer.from([0,255,128])),{...file('run.sh','#!/bin/sh\nexit 0\n'),mode:'100755'}];
   const base=[...assets,file('src/a','old')], candidate=[...assets,file('src/a','new')];
   const p={version:1,binding:a.binding,assignmentHash:hash(a),baselineHash:hash(base),changes:changes(base,candidate,route),candidateHash:hash(candidate),checks:[{index:0,exit:0,commandHash:hash(route.checks[0])}]};
@@ -86,6 +88,52 @@ test('publisher expectedHeadOid, App signature, inert draft PR; never retries/ad
   }
 } );
 const selection = source => select(source, { source: route.source, actor:'maintainer', number:1, configPath:'.github/issue-implementer.json' });
+test('different rerunner is refused by native binding and real select before any source API access', async () => {
+  const original = process.env.GITHUB_TRIGGERING_ACTOR;
+  process.env.GITHUB_TRIGGERING_ACTOR = 'source-only';
+  let calls = 0;
+  const tripwire = new Proxy({}, { get() { return async () => { calls++; throw new Error('source-api-tripwire'); }; } });
+  try {
+    await assert.rejects(selection(tripwire), /cross-actor-rerun-refused/);
+    assert.throws(() => binding(), /cross-actor-rerun-refused/);
+    assert.equal(calls, 0);
+  } finally { process.env.GITHUB_TRIGGERING_ACTOR = original; }
+});
+test('missing or malformed native actors fail closed before source API and publication', async () => {
+  const f = await publicationFixture('success');
+  const originals = { GITHUB_ACTOR: process.env.GITHUB_ACTOR, GITHUB_TRIGGERING_ACTOR: process.env.GITHUB_TRIGGERING_ACTOR };
+  let calls = 0;
+  const tripwire = new Proxy({}, { get() { return async () => { calls++; throw new Error('api-tripwire'); }; } });
+  try {
+    for (const [name, value] of [['GITHUB_TRIGGERING_ACTOR', undefined], ['GITHUB_TRIGGERING_ACTOR', ''], ['GITHUB_TRIGGERING_ACTOR', 'source-only'], ['GITHUB_TRIGGERING_ACTOR', 'bot[bot]'], ['GITHUB_TRIGGERING_ACTOR', 'bad/login'], ['GITHUB_ACTOR', '']]) {
+      Object.assign(process.env, originals);
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      assert.throws(() => binding(), /invalid-native-actor|cross-actor-rerun-refused/);
+      await assert.rejects(selection(tripwire), /invalid-native-actor|cross-actor-rerun-refused/);
+      await assert.rejects(targetAssignment(tripwire, f.a), /invalid-native-actor|cross-actor-rerun-refused/);
+      await assert.rejects(publish(tripwire, tripwire, f.a, f.base, f.p, 'synthetic-app'), /invalid-native-actor|cross-actor-rerun-refused/);
+      assert.equal(calls, 0);
+      assert.equal(f.writes.length, 0);
+    }
+  } finally { Object.assign(process.env, originals); }
+});
+test('initial run and whole-pipeline same-actor rerun pass with a fresh attempt binding, not replayed proposals', async () => {
+  const original = process.env.GITHUB_RUN_ATTEMPT;
+  try {
+    const first = await publicationFixture('success');
+    assert.equal(first.a.triggeringActor, 'maintainer');
+    assert.equal(first.a.binding.triggeringActor, 'maintainer');
+    assert.equal((await publish(first.source, first.target, first.a, first.base, first.p, 'synthetic-app')).number, 42);
+    process.env.GITHUB_RUN_ATTEMPT = '2';
+    const rerun = await publicationFixture('success');
+    assert.equal(rerun.a.binding.attempt, '2');
+    assert.notEqual(hash(first.a.binding), hash(rerun.a.binding));
+    assert.throws(() => validateProposal(rerun.a, rerun.base, first.p), /unbound-proposal/);
+    assert.equal((await publish(rerun.source, rerun.target, rerun.a, rerun.base, rerun.p, 'synthetic-app')).number, 42);
+    rerun.state.targetPermission = 'read';
+    await assert.rejects(revalidate(rerun.source, rerun.target, rerun.a));
+  } finally { process.env.GITHUB_RUN_ATTEMPT = original; }
+});
 test('source role and routing precede target access; target actor and visibility gates', async () => {
   const {state,source,target,calls} = apiFixture(); const s = await selection(source); assert.equal(calls[0][0],'role');
   state.targetPermission='read'; await assert.rejects(targetAssignment(target,s)); state.targetPermission='write';
@@ -98,7 +146,7 @@ test('stale label/body/config/base/permission fail closed', async () => {
   }
 });
 test('proposal checks and assignment/run/base binding are mandatory', async () => {
-  const {source,target}=apiFixture(); const a={...await targetAssignment(target,await selection(source)),binding:{run:'1',attempt:'1'}};
+  const {source,target}=apiFixture(); const a={...await targetAssignment(target,await selection(source)),binding:binding()};
   const baseline=[file('src/a','old')], candidate=[file('src/a','new')];
   const p={version:1,binding:a.binding,assignmentHash:hash(a),baselineHash:hash(baseline),changes:changes(baseline,candidate,route),candidateHash:hash(candidate),checks:[{index:0,exit:0,commandHash:hash(route.checks[0])}]};
   validateProposal(a,baseline,p);

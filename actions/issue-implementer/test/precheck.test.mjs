@@ -12,7 +12,7 @@ import { hash, binding } from '../contracts.mjs';
 test('CLI credential precheck precedes workspace/materialize/setup/provider; safe control reaches the boundary', async () => {
   const root = await mkdtemp(join(tmpdir(), 'credential-gate-'));
   try {
-    const env = { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/hub', GITHUB_REPOSITORY_ID: '101', GITHUB_ACTOR: 'maintainer', GITHUB_ACTOR_ID: '303', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', SOURCE_TOKEN: 'dummy-source-only', OPENAI_PROVIDER_KEY: 'dummy-provider-only', INPUT_DIR: root, OUTPUT_DIR: join(root, 'out') };
+    const env = { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/hub', GITHUB_REPOSITORY_ID: '101', GITHUB_ACTOR: 'maintainer', GITHUB_TRIGGERING_ACTOR: 'maintainer', GITHUB_ACTOR_ID: '303', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', SOURCE_TOKEN: 'dummy-source-only', OPENAI_PROVIDER_KEY: 'dummy-provider-only', INPUT_DIR: root, OUTPUT_DIR: join(root, 'out') };
     for (const location of ['task', 'assignment', 'setup', 'checks', 'baseline-provider', 'baseline-source', 'safe']) {
       const marker = join(root, `executed-${location}`), fetched = join(root, `fetched-${location}`);
       const task = { title: 'Synthetic task', body: location === 'task' ? env.OPENAI_PROVIDER_KEY : 'Fix synthetic arithmetic' };

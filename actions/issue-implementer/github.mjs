@@ -1,4 +1,4 @@
-import { need, repo, sha, hash, files, pathName, routeConfig } from './contracts.mjs';
+import { need, repo, sha, hash, files, pathName, routeConfig, nativeActors } from './contracts.mjs';
 
 // Fixed public GitHub API origin. No redirects, retries, or provider diagnostics.
 export class GitHub {
@@ -57,6 +57,7 @@ export function artifactPolicy(source, target, same, route) {
   need(source === 'public' || target !== 'public' || route.allow_public_target === true, 'private-to-public-refused');
 }
 export async function select(sourceAPI, { source, actor, number, configPath }) {
+  const { triggeringActor } = nativeActors();
   repo(source); need(Number.isSafeInteger(number) && number > 0, 'invalid-issue');
   need(configPath === '.github/issue-implementer.json', 'fixed-config-path-required');
   need(source === process.env.GITHUB_REPOSITORY && actor === process.env.GITHUB_ACTOR, 'native-identity-mismatch');
@@ -76,10 +77,12 @@ export async function select(sourceAPI, { source, actor, number, configPath }) {
   const task = { title: issue.title, body: issue.body || '' }; need(JSON.stringify(task).length <= 32000, 'issue-too-large');
   const route = routeConfig(config, source, issue.labels.map(l => l.name));
   need(metadata.id === route.source_id, 'configured-source-id-mismatch');
-  return { version: 1, source, sourceID: metadata.id, sourceDefaultBranch: metadata.default_branch, actor, actorID, number, configPath, configCommit, configBlob: c.sha,
+  return { version: 1, source, sourceID: metadata.id, sourceDefaultBranch: metadata.default_branch, actor, triggeringActor, actorID, number, configPath, configCommit, configBlob: c.sha,
     sourceVisibility: metadata.visibility, issueVersion: hash({ task, updated: issue.updated_at, labels: issue.labels.map(l => l.name).sort() }), route, taskHash: hash(task) };
 }
 export async function targetAssignment(targetAPI, selection) {
+  const { actor, triggeringActor } = nativeActors();
+  need(selection.actor === actor && selection.triggeringActor === triggeringActor, 'native-identity-mismatch');
   const { route } = selection;
   need(await targetAPI.role(route.target, selection.actor) === selection.actorID, 'target-actor-mismatch');
   const target = await targetAPI.call(`/repos/${route.target}`);

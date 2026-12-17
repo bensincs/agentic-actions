@@ -14,6 +14,8 @@ async function read(dir, name) {
 async function write(dir, name, value) { await fs.mkdir(dir, { recursive: true }); await fs.writeFile(join(dir, name), JSON.stringify(value), { flag: 'wx', mode: 0o600 }); }
 function current(a) { need(a.version === 1 && hash(a.binding) === hash(binding()), 'wrong-run-artifact'); }
 async function main() {
+  // Native identity policy precedes every phase, artifact read and API client.
+  binding();
   const phase = process.argv[2];
   if (phase === 'select') {
     const selected = await select(new GitHub(env.SOURCE_TOKEN), { source: env.GITHUB_REPOSITORY, actor: env.GITHUB_ACTOR,

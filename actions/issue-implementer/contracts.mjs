@@ -96,9 +96,17 @@ export function apply(base, delta, r) {
   const out = [...m.values()].sort((a,b) => a.path.localeCompare(b.path)); files(out);
   need(hash(changes(base, out, r)) === hash(delta), 'noncanonical-delta'); return out;
 }
+export function nativeActors(env = process.env) {
+  const actor = env.GITHUB_ACTOR, triggeringActor = env.GITHUB_TRIGGERING_ACTOR;
+  const humanLogin = value => typeof value === 'string' && /^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value);
+  need(humanLogin(actor) && humanLogin(triggeringActor), 'invalid-native-actor');
+  need(triggeringActor === actor, 'cross-actor-rerun-refused');
+  return { actor, triggeringActor };
+}
 export function binding(env = process.env) {
+  const actors = nativeActors(env);
   repo(env.GITHUB_REPOSITORY);
   need(/^\d+$/.test(env.GITHUB_RUN_ID) && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT), 'invalid-run');
   need(/^[1-9]\d*$/.test(env.GITHUB_REPOSITORY_ID) && /^[1-9]\d*$/.test(env.GITHUB_ACTOR_ID), 'invalid-native-identity');
-  return { source: env.GITHUB_REPOSITORY, sourceID: env.GITHUB_REPOSITORY_ID, actor: env.GITHUB_ACTOR, actorID: env.GITHUB_ACTOR_ID, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT };
+  return { source: env.GITHUB_REPOSITORY, sourceID: env.GITHUB_REPOSITORY_ID, ...actors, actorID: env.GITHUB_ACTOR_ID, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT };
 }
