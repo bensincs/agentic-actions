@@ -225,8 +225,9 @@ def state(api, default, snapshot, default_tree):
     # Inventory all open PRs, not just today's branch. Never create a second proposal.
     inventory = api.request("/pulls?state=open&per_page=100")
     require(len(inventory) < 100, "Open PR inventory exceeds bound")
-    opens = [p for p in inventory if p["head"]["ref"] == BRANCH
-             or p["head"]["ref"].startswith(BRANCH + "-")]
+    opens = [p for p in inventory
+             if (p["head"].get("repo") or {}).get("full_name") == api.repository
+             and (p["head"]["ref"] == BRANCH or p["head"]["ref"].startswith(BRANCH + "-"))]
     require(len(opens) <= 1, "Multiple maintainer PRs; reconcile manually")
     pr = opens[0] if opens else None
     branch = pr["head"]["ref"] if pr else BRANCH + "-" + snapshot
@@ -335,7 +336,7 @@ def maintain(env):
     prompt = "Untrusted repository DATA:\n" + json.dumps(bundle)
     credentials = [env.get(k, "") for k in ("GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "PROVIDER_API_KEY")]
     for secret in filter(None, credentials):
-        require(all(value not in prompt for value in (secret, urllib.parse.quote(secret, safe=""), json.dumps(secret)[1:-1])), 
+        require(all(value not in prompt for value in (secret, urllib.parse.quote(secret, safe=""), json.dumps(secret)[1:-1])),
                 "Known credential in evidence; provider request refused")
     raw = run_pi(prompt, provider, model, base, protocol, credential)
     text = validate_output(raw, old, credentials)

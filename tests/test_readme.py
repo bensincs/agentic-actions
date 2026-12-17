@@ -394,13 +394,27 @@ class ReadmeTests(unittest.TestCase):
             elif change == 'bound':
                 api.prs *= 100
             elif change == 'foreign':
-                api.prs[0]['head']['repo']['full_name'] = 'foreign/repo'
+                api.prs[0]['user']['login'] = 'human'
             else:
                 api.prs = []
                 api.head = BASE
             with self.subTest(change=change), self.assertRaises(m.Error):
                 self.run_maintenance(api)
             self.assertFalse(api.writes)
+
+    def test_fork_pr_branch_name_cannot_block_maintenance(self):
+        for existing in (False, True):
+            api = FakeGitHub()
+            if existing:
+                api.pending()
+            fork = {'number': 99, 'state': 'open', 'head': {
+                'ref': m.BRANCH + '-fork', 'repo': {'full_name': 'outsider/fork'}}}
+            api.prs.append(fork)
+            with self.subTest(existing=existing):
+                self.run_maintenance(api)
+                own = [p for p in api.prs if p['head']['repo']['full_name'] == api.repository]
+                self.assertEqual(len(own), 1)
+                self.assertEqual(api.prs[1] if existing else api.prs[0], fork)
 
     def test_event_default_ref_and_credentials(self):
         for change in ({'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_REF': 'refs/heads/foreign'},

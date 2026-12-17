@@ -32,7 +32,7 @@ Each action lives in its own directory under `actions/`. Reusable workflows stay
 
 The second action reads the current default branch and proposes changes to **root `README.md` only**. It uses simple, factual language. It creates or updates at most one open maintainer PR. New maintenance cycles use `agentic-actions/readme-maintainer-<default-commit-SHA>`; an existing open proposal keeps its branch. It never writes the default branch, approves, or merges. No change means no branch or PR updates. Review every proposal; model output can be wrong.
 
-Create this caller on your trusted default branch. The schedule belongs in the caller, not the reusable workflow. `v1.2.0` is the planned maintainer release; use it only after publication. Prefer an audited 40-character **wrapper commit SHA**.
+Create this caller on your trusted default branch. The schedule belongs in the caller, not the reusable workflow. The README maintainer is included in `v1.2.0`. Prefer an audited 40-character **wrapper commit SHA**.
 
 ```yaml
 name: Maintain README
@@ -191,7 +191,7 @@ The composite `actions/pr-review/action.yml` provides the same inputs plus requi
 
 Reusable workflow checkout defaults to the **caller**, and `github.workflow_ref` also identifies the caller. This project does neither. The wrapper uses `bensincs/agentic-actions/actions/pr-review@<fixed-source-commit>` as a composite action. GitHub downloads that action source; `github.action_path` resolves its bundled Python script. No target repository is checked out at runtime.
 
-Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref. The original `v1` tag remains unchanged; `v1.1.0` introduces the `actions/` collection layout. The README maintainer is planned for `v1.2.0`; historical release tags must not move. For the maintainer, commit core source first, then its wrapper pin, then the own-repository caller pin to that wrapper commit. Publish those commits in order before enabling the caller. `github.action_path` also resolves the bundled sibling reviewer helper from the same pinned source repository, not from caller files.
+Releases use two commits: commit the core composite/script source, then commit the wrapper that pins that core SHA. Both commits must be published in this repository. For updates, first commit the source, then update the wrapper's action SHA in a second commit. Pin callers to the **wrapper commit**, not necessarily its older core SHA. Never substitute a caller-controlled checkout or dynamic workflow ref. The original `v1` tag remains unchanged; `v1.1.0` introduces the `actions/` collection layout. `v1.2.0` adds the README maintainer; historical release tags remain unchanged. For the maintainer, commit core source first, then its wrapper pin, then the own-repository caller pin to that wrapper commit. Publish those commits in order before enabling the caller. `github.action_path` also resolves the bundled sibling reviewer helper from the same pinned source repository, not from caller files.
 
 ## Tests
 
