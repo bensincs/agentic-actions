@@ -73,13 +73,15 @@ test('new controller policy is credential-checked before any SDK request or tool
   } finally {await fake.close();}
 });
 test('reviewed reasoning effort and output budget reach actual SDK requests',async()=>{
-  const fake=await server('openai-compatible','printf safe');
-  try{await code({exec:async()=>({code:0,output:'safe'}),stop:async()=>{}},{}, {...fake.provider,reasoningEffort:'low',maxTokens:8192},'dummy-key',policy);
-    assert.ok(fake.requests.every(r=>r.reasoning_effort==='low' && r.max_completion_tokens===8192));
-    for(const override of [{reasoningEffort:'unlimited'},{maxTokens:16385},{maxTokens:1},{maxTokens:'8192'}])
-      await assert.rejects(code({stop:async()=>{}},{},{...fake.provider,...override},'dummy-key',policy),/invalid-reasoning-effort|invalid-output-budget/);
-    assert.equal(fake.requests.length,2);
-  }finally{await fake.close();}
+  for(const effort of ['low','none']){
+    const fake=await server('openai-compatible','printf safe');
+    try{await code({exec:async()=>({code:0,output:'safe'}),stop:async()=>{}},{}, {...fake.provider,reasoningEffort:effort,maxTokens:8192},'dummy-key',policy);
+      assert.ok(fake.requests.every(r=>r.reasoning_effort===effort && r.max_completion_tokens===8192));
+      for(const override of [{reasoningEffort:'unlimited'},{maxTokens:16385},{maxTokens:1},{maxTokens:'8192'}])
+        await assert.rejects(code({stop:async()=>{}},{},{...fake.provider,...override},'dummy-key',policy),/invalid-reasoning-effort|invalid-output-budget/);
+      assert.equal(fake.requests.length,2);
+    }finally{await fake.close();}
+  }
 });
 test('provider failure is blocked, no automatic retry, container cleanup',async()=>{
   const fake=await server('openai-compatible','false',true);let stopped=0;
