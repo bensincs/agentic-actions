@@ -481,7 +481,8 @@ class ReadmeTests(unittest.TestCase):
             with patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary), 'GITHUB_TOKEN': 'mock-key'}, clear=True), patch.object(m, 'maintain', side_effect=m.Error('mock-key <img>')), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(m.main(), 1)
             self.assertNotIn('mock-key', summary.read_text() + out.getvalue())
-            self.assertNotIn('<img>', summary.read_text())
+            self.assertNotIn('<img>', summary.read_text() + out.getvalue())
+            self.assertIn('FAILED: [REDACTED] &lt;img&gt;', out.getvalue())
 
     def test_isolated_mock_pi_both_providers_and_correct_system(self):
         for provider in ('github-copilot', 'openai-compatible'):

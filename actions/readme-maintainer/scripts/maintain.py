@@ -368,7 +368,7 @@ def main():
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write("# README maintainer\n\n<pre>" + html.escape(message) + "</pre>\n")
-    print("README maintenance completed." if not status else "README maintenance failed. See sanitized summary.")
+    print("README maintainer: " + html.escape(message))
     return status
 
 
